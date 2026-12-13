@@ -281,6 +281,18 @@ fn offline_scan_reopen_query_review_and_domain_boundary() {
         catalog["result"]["observations"][0]["rule_id"],
         "profile.v2.dotenv"
     );
+    let plan = query(&[
+        "plan",
+        path,
+        keys,
+        "domain.test",
+        "first",
+        "occ.00000",
+        "remove-file",
+    ]);
+    assert_eq!(plan["result"]["read_only"], true);
+    assert_eq!(fs::read(&file).unwrap(), b"SYNTHETIC-CONTENT-CANARY");
+    assert_eq!(fs::read(&db).unwrap(), bytes);
     let lineage = query(&["lineage", path, keys, "domain.test", "first", "occ.00000"]);
     assert_eq!(lineage["result"]["reached"][0]["id"], "source.scan");
     let impact = query(&["impact", path, keys, "domain.test", "first", "source.scan"]);
@@ -580,5 +592,30 @@ fn doctor_never_enables_content_on_success_or_refusal() {
             out.stderr,
             b"{\"error\":\"worker_isolation_unavailable\"}\n"
         );
+    }
+}
+
+#[test]
+fn cli_search_scopes_evidence_and_plans_stay_read_only() {
+    let out = query(&["demo", "find", "asset."]);
+    assert!(out["result"]["page"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["id"].as_str().unwrap().starts_with("asset.")));
+    let out = query(&["demo", "plan", "asset.a", "rotate"]);
+    assert_eq!(out["schema_version"], 1);
+    assert_eq!(out["result"]["read_only"], true);
+    assert!(out["result"]["review"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("check_unconfirmed_paths")));
+    for args in [
+        vec!["demo", "plan", "asset.a", "remove-file"],
+        vec!["demo", "plan", "asset.a", "rotate", "--execute"],
+        vec!["demo", "find", "../"],
+        vec!["demo", "catalog", "asset.a", "ignored"],
+    ] {
+        assert_eq!(cli(&args).status.code(), Some(1));
     }
 }

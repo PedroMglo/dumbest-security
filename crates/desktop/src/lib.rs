@@ -1,0 +1,235 @@
+#![forbid(unsafe_code)]
+//! Native catalog widget with bundled fonts. No windowing, clipboard,
+//! navigation, persistence, file loading or external resource integration.
+use ds_sdk::{Direction, Filter, Limits, NodeKind, Session};
+use egui::{Color32, RichText};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Lineage,
+    Impact,
+}
+
+/// The session cannot be replaced. Drop the whole view on a domain change.
+pub struct Explorer<'a> {
+    session: Session<'a>,
+    prefix: String,
+    after: Option<String>,
+    kind: Option<NodeKind>,
+    selected: Option<String>,
+    view: View,
+    at: String,
+}
+
+impl<'a> Explorer<'a> {
+    pub fn new(session: Session<'a>) -> Self {
+        Self {
+            session,
+            prefix: String::new(),
+            after: None,
+            kind: None,
+            selected: None,
+            view: View::Lineage,
+            at: String::new(),
+        }
+    }
+
+    pub fn select(&mut self, id: &str) -> bool {
+        if self
+            .session
+            .lineage(
+                id,
+                Direction::Both,
+                None,
+                Limits {
+                    depth: 0,
+                    nodes: 1,
+                    steps: 1,
+                },
+            )
+            .is_none()
+        {
+            return false;
+        }
+        self.selected = Some(id.to_owned());
+        true
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) {
+        let coverage = self.session.coverage();
+        egui::TopBottomPanel::top("heading").show(ctx, |ui| {
+            ui.add_space(8.);
+            ui.horizontal(|ui| {
+                ui.heading("Asset lineage");
+                ui.separator();
+                ui.label(if coverage.synthetic {
+                    "Synthetic demo"
+                } else {
+                    "Local catalog"
+                });
+                ui.label(format!("{} scans", coverage.result.len()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.colored_label(Color32::from_rgb(99, 201, 178), "Offline  /  Read only");
+                });
+            });
+            ui.add_space(8.);
+        });
+        egui::SidePanel::left("catalog")
+            .default_width(260.)
+            .show(ctx, |ui| {
+                ui.heading("Catalog");
+                let changed = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.prefix)
+                            .hint_text("ID prefix")
+                            .char_limit(128),
+                    )
+                    .changed();
+                let old = self.kind;
+                egui::ComboBox::from_label("Kind")
+                    .selected_text(self.kind.map_or("All".into(), |k| format!("{k:?}")))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.kind, None, "All");
+                        use NodeKind::*;
+                        for k in [
+                            Asset, Version, Occurrence, Source, Identity, Resource, Workload,
+                            Activity,
+                        ] {
+                            ui.selectable_value(&mut self.kind, Some(k), format!("{k:?}"));
+                        }
+                    });
+                if changed || old != self.kind {
+                    self.after = None;
+                }
+                let Some(response) = self.session.catalog(Filter {
+                    kind: self.kind,
+                    asset_type: None,
+                    id_prefix: (!self.prefix.is_empty()).then_some(self.prefix.as_str()),
+                    after_id: self.after.as_deref(),
+                    limit: 24,
+                }) else {
+                    ui.label("Invalid prefix");
+                    return;
+                };
+                let result = response.result;
+                if result.page.incomplete_source_coverage {
+                    ui.colored_label(Color32::GOLD, "Partial coverage");
+                }
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(self.after.is_some(), egui::Button::new("First"))
+                        .clicked()
+                    {
+                        self.after = None;
+                    }
+                    if ui
+                        .add_enabled(
+                            result.page.next_after_id.is_some(),
+                            egui::Button::new("Next"),
+                        )
+                        .clicked()
+                    {
+                        self.after = result.page.next_after_id;
+                    }
+                });
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    if result.page.items.is_empty() {
+                        ui.label("No matches on this page");
+                    }
+                    for n in result.page.items {
+                        let is_selected = self.selected.as_ref() == Some(&n.id);
+                        if ui
+                            .selectable_label(is_selected, RichText::new(&n.id).monospace())
+                            .clicked()
+                        {
+                            self.selected = Some(n.id.clone());
+                        }
+                        ui.small(format!(
+                            "{:?}  {}",
+                            n.kind,
+                            n.asset_type.as_deref().unwrap_or("")
+                        ));
+                        for obs in result
+                            .observations
+                            .iter()
+                            .filter(|o| o.subject_id == n.id)
+                            .take(2)
+                        {
+                            ui.small(format!("{:?}  {}", obs.method, obs.rule_id));
+                        }
+                        ui.separator();
+                    }
+                });
+            });
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.view, View::Lineage, "Lineage");
+                ui.selectable_value(&mut self.view, View::Impact, "Impact");
+            });
+            ui.separator();
+            let Some(id) = self.selected.as_deref() else {
+                ui.heading("Select a catalog item");
+                return;
+            };
+            ui.heading(id);
+            let limits = Limits {
+                nodes: 65,
+                depth: 5,
+                steps: 512,
+            };
+            let response = match self.view {
+                View::Impact => {
+                    ui.label("Potential impact across all recorded evidence");
+                    self.session.impact(id, limits)
+                }
+                View::Lineage => {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.at)
+                            .hint_text("As of (optional RFC3339)")
+                            .char_limit(64),
+                    );
+                    if !self.at.is_empty() {
+                        ui.small("Timed assertions only. Structure omitted.");
+                    }
+                    self.session.lineage(
+                        id,
+                        Direction::Both,
+                        (!self.at.is_empty()).then_some(self.at.as_str()),
+                        limits,
+                    )
+                }
+            };
+            let Some(r) = response else {
+                ui.label("Query unavailable. Check the timestamp.");
+                return;
+            };
+            let graph = r.result;
+            if graph.truncated {
+                ui.colored_label(
+                    Color32::GOLD,
+                    "Result limited. Select a related item to explore further.",
+                );
+            }
+            ui.label("Missing links cannot establish safety.");
+            ui.separator();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                if graph.reached.is_empty() {
+                    ui.label("No recorded links in this view");
+                }
+                for n in graph.reached {
+                    ui.horizontal(|ui| {
+                        ui.monospace(format!("{:02} hops", n.min_hops));
+                        if ui.button(&n.id).clicked() {
+                            self.selected = Some(n.id);
+                        }
+                        if n.confirmed_path_found {
+                            ui.label("Confirmed or structural path");
+                        } else {
+                            ui.colored_label(Color32::GOLD, "Possible path");
+                        }
+                    });
+                }
+            });
+        });
+    }
+}

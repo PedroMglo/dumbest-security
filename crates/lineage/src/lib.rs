@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Evidence-aware local lineage and conservative impact traversal.
 pub mod catalog;
+pub mod plan;
 pub mod references;
 
 use chrono::{DateTime, FixedOffset};
@@ -214,6 +215,10 @@ pub fn impact(
     root: &str,
     limits: Limits,
 ) -> Result<QueryResult, QueryError> {
+    walk(graph, root, dependencies(graph), limits, true)
+}
+
+fn dependencies(graph: &ValidatedGraph) -> Adjacency {
     use Relation as R;
     let mut adj = Adjacency::new();
     for (from, to, relation) in structural_links(graph) {
@@ -241,7 +246,7 @@ pub fn impact(
         };
         add(&mut adj, from, to, assertion_link(&r.id), confirmed);
     }
-    walk(graph, root, adj, limits, true)
+    adj
 }
 
 fn walk(
@@ -441,6 +446,11 @@ mod tests {
             .iter()
             .any(|x| x.id == "workload.demo" && x.confirmed_path_found));
         assert!(!r.truncated);
+        assert!(
+            plan::assess(&g, "asset.a", plan::Change::Rotate, Limits::default())
+                .unwrap()
+                .downstream_cycle_found
+        );
         let limited = impact(
             &g,
             "asset.a",

@@ -1,10 +1,7 @@
 //! Local snapshot commands. Never accept graph JSON or values on the command line.
 use ds_domain::{graph::ValidatedGraph, RunId, ScanReport};
 use ds_isolation::OfflineGuard;
-use ds_lineage::{
-    catalog::{search, Filter},
-    Direction,
-};
+use ds_sdk::{Change, Direction, Filter, Session};
 use ds_storage::graph::{GraphStoragePort, SqliteGraphCatalog};
 use serde_json::{json, Value};
 use std::{ffi::OsString, path::PathBuf};
@@ -115,65 +112,66 @@ pub fn query(
         }
         return Some(json!({"schema_version":1,"verified":true}));
     }
-    let (cmd, g) = if cmd == "demo" {
+    let (cmd, g, domain, mode) = if cmd == "demo" {
         let fixture = include_bytes!("../../../fixtures/graph-v1.json");
         (
             args.next()?.into_string().ok()?,
             decode(fixture, "domain.synthetic", ValidationMode::Synthetic).ok()?,
+            "domain.synthetic".to_owned(),
+            ValidationMode::Synthetic,
         )
     } else {
-        (cmd.to_owned(), Selection::parse(&mut args)?.load(guard)?)
+        let selected = Selection::parse(&mut args)?;
+        (
+            cmd.to_owned(),
+            selected.load(guard)?,
+            selected.domain,
+            ValidationMode::Catalog,
+        )
     };
+    let view = Session::bind(guard, &g, &domain, mode)?;
     let arg = args.next().map(|x| x.into_string()).transpose().ok()?;
-    let as_of = match args.next() {
-        None => None,
-        Some(flag) if cmd == "lineage" && flag == "--as-of" => {
-            Some(args.next()?.into_string().ok()?)
-        }
-        _ => return None,
-    };
-    if args.next().is_some() {
-        return None;
-    }
     let arg = arg.as_deref();
     let result = match cmd.as_str() {
-        "catalog" => {
-            let page = search(
-                &g,
-                Filter {
-                    kind: None,
-                    asset_type: None,
-                    id_prefix: None,
-                    after_id: arg,
-                    limit: 100,
-                },
-            )
-            .ok()?;
-            let ids: std::collections::BTreeSet<_> =
-                page.items.iter().map(|i| i.id.as_str()).collect();
-            let evidence: Vec<_> = g
-                .graph()
-                .observations
-                .iter()
-                .filter(|o| ids.contains(o.subject_id.as_str()))
-                .collect();
-            json!({"page":page,"observations":evidence,"runs":g.graph().scan_runs})
+        "catalog" | "find" => {
+            let after = args.next().map(|x| x.into_string()).transpose().ok()?;
+            let (id_prefix, after_id) = if cmd == "find" {
+                (Some(arg?), after.as_deref())
+            } else {
+                if after.is_some() {
+                    return None;
+                }
+                (None, arg)
+            };
+            json!(view.catalog(Filter {
+                kind: None,
+                asset_type: None,
+                id_prefix,
+                after_id,
+                limit: 100
+            })?)
         }
         "lineage" => {
-            json!(ds_lineage::neighborhood(
-                &g,
-                arg?,
-                Direction::Both,
-                as_of.as_deref(),
-                Default::default()
-            )
-            .ok()?)
+            let at = match args.next() {
+                None => None,
+                Some(flag) if flag == "--as-of" => Some(args.next()?.into_string().ok()?),
+                _ => return None,
+            };
+            json!(view.lineage(arg?, Direction::Both, at.as_deref(), Default::default())?)
         }
-        "impact" => json!(ds_lineage::impact(&g, arg?, Default::default()).ok()?),
-        "review" => json!(ds_governance::evaluate(&g, arg?, Default::default()).ok()?),
+        "impact" => json!(view.impact(arg?, Default::default())?),
+        "review" => json!(view.review(arg?)?),
+        "plan" => {
+            let action = match args.next()?.to_str()? {
+                "remove-file" => Change::RemoveFile,
+                "rotate" => Change::Rotate,
+                "replace-certificate" => Change::ReplaceCertificate,
+                "revoke-certificate" => Change::RevokeCertificate,
+                _ => return None,
+            };
+            json!(view.plan(arg?, action, Default::default())?)
+        }
         _ => return None,
     };
-    Some(
-        json!({"schema_version":1,"synthetic":g.mode()==ValidationMode::Synthetic,"result":result}),
-    )
+    args.next().is_none().then_some(result)
 }

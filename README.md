@@ -11,6 +11,8 @@ cargo build --workspace --offline --locked
 target/debug/dumbest-security --help
 target/debug/dumbest-security profiles
 target/debug/dumbest-security demo catalog
+target/debug/dumbest-security demo find asset.
+target/debug/dumbest-security demo plan asset.a rotate
 target/debug/dumbest-security demo impact asset.a
 target/debug/dumbest-security demo lineage v.a2 --as-of 2026-01-01T12:00:00Z
 target/debug/dumbest-security demo review 2026-01-01T12:00:00Z
@@ -45,6 +47,7 @@ Only the filename supplies evidence. The expected result is a structured configu
 ## Design and verification
 
 - [Build, tests and Python migration evidence](docs/rust-migration.md)
+- [Local SDK, change reviews and desktop widget](docs/local-queries.md)
 - [Validation results, dependencies and pending local work](docs/validation.md)
 - [File profiles and format experiments](docs/file-profiles.md)
 - [Rust and persistence ADR-007](docs/rust-storage-architecture.md)

@@ -1,0 +1,20 @@
+[package]
+name = "ds-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ds-domain.workspace = true
+ds-isolation.workspace = true
+ds-lineage.workspace = true
+ds-governance.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "session"
+harness = false

@@ -28,10 +28,12 @@ fn main() -> std::process::ExitCode {
   scan [--plan | --summary] [--save ABS_DIR KEY_DIR DOMAIN RUN] [--no-recursive]
        [--max-entries N] [--max-depth N] [--max-seconds S] [--] TARGET...
   catalog ABS_DIR KEY_DIR DOMAIN RUN [AFTER_ID]
+  find ABS_DIR KEY_DIR DOMAIN RUN PREFIX [AFTER_ID]
+  plan ABS_DIR KEY_DIR DOMAIN RUN NODE remove-file|rotate|replace-certificate|revoke-certificate
   lineage ABS_DIR KEY_DIR DOMAIN RUN NODE [--as-of RFC3339]
   impact ABS_DIR KEY_DIR DOMAIN RUN NODE
   review ABS_DIR KEY_DIR DOMAIN RUN RFC3339
-  demo catalog|lineage|impact|review [QUERY_ARGS...]
+  demo catalog|find|plan|lineage|impact|review [QUERY_ARGS...]
 
 Scan and plan include sensitive reversible paths. Use scan --summary to omit them.
 Use a dedicated local directory with mode 0700. Plans cannot save snapshots.
@@ -87,8 +89,8 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         return std::process::ExitCode::SUCCESS;
     }
     if let Some(
-        command @ ("catalog" | "lineage" | "review" | "impact" | "demo" | "verify" | "copy"
-        | "coverage" | "history" | "diff"),
+        command @ ("plan" | "find" | "catalog" | "lineage" | "review" | "impact" | "demo"
+        | "verify" | "copy" | "coverage" | "history" | "diff"),
     ) = cmd.to_str()
     {
         let Ok(guard) = ds_isolation::OfflineGuard::enter() else {
