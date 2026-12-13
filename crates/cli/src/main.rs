@@ -34,7 +34,7 @@ fn main() -> std::process::ExitCode {
   verify ABS_DIR KEY_DIR DOMAIN
   copy ABS_DIR KEY_DIR DOMAIN NEW_DIR NEW_KEY_DIR
   scan [--plan | --summary | --snapshot] [--save ABS_DIR KEY_DIR DOMAIN RUN] [--no-recursive]
-       [--progress] [--max-bytes N] [--max-entries N] [--max-depth N] [--max-seconds S] [--] TARGET...
+       [--progress] [--max-candidates N] [--max-bytes N] [--max-entries N] [--max-depth N] [--max-seconds S] [--] TARGET...
   catalog ABS_DIR KEY_DIR DOMAIN RUN [AFTER_ID]
   identity ABS_DIR KEY_DIR DOMAIN RUN OCCURRENCE
   find ABS_DIR KEY_DIR DOMAIN RUN PREFIX [AFTER_ID]
@@ -190,6 +190,10 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
                 }
             }
             Some("--progress") => progress = true,
+            Some("--max-candidates") => match args.next().and_then(|x| x.to_str()?.parse().ok()) {
+                Some(n) => limits.candidates = n,
+                None => return error("invalid_limits"),
+            },
             Some("--max-bytes") => match args.next().and_then(|x| x.to_str()?.parse().ok()) {
                 Some(n) => limits.logical_bytes = n,
                 None => return error("invalid_limits"),
@@ -232,6 +236,9 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
     let Ok(guard) = ds_isolation::OfflineGuard::enter() else {
         return error("offline_guard_unavailable");
     };
+    if save.is_some() || snapshot {
+        limits.candidates = limits.candidates.min(ds_domain::snapshot::MAX_PROFILES);
+    }
     if save
         .as_ref()
         .is_some_and(|selection| !selection.separate(&targets))
@@ -258,7 +265,7 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         println!(
             "{}",
             serde_json::json!({"mode":"plan","recursive":recursive,
-            "max_bytes":limits.logical_bytes,"max_entries":limits.entries,"max_depth":limits.depth,
+            "max_candidates":limits.candidates,"max_bytes":limits.logical_bytes,"max_entries":limits.entries,"max_depth":limits.depth,
             "max_seconds":limits.time.as_secs_f64(),"targets":records})
         );
         return std::process::ExitCode::SUCCESS;

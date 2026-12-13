@@ -33,3 +33,7 @@ Repeat on a dedicated Linux machine, including adversarial concurrent bind mount
 ## Worker readiness probe
 
 Run `target/debug/dumbest-security doctor` in a disposable process. The guard must first accept the descriptor set and unprivileged process, install Seccomp, then apply an empty Landlock filesystem ruleset (ABI 3 or newer). Success requires an actual directory open changing to EACCES and an IPv4 socket creation returning EPERM. A refusal exits 1. This covers one open and one socket probe. It does not certify mount safety, metadata confidentiality, content processing or all Landlock rights. The CLI has no content mode, even after a successful probe. Named FIFOs and nonterminal devices other than /dev/null are refused at startup. Anonymous pipes and terminal destinations still require a trusted launcher.
+
+## Optional scale benchmark
+
+`cargo bench --offline --locked -p ds-discovery --bench scale` creates 10,000 synthetic empty files. Set `DS_SCALE=100000` or `DS_SCALE=1000000` for larger tiers only when the private checkout filesystem has sufficient free space and inodes. The largest tier requires over a million free inodes. Each 1,000-file group has ten JSON names. Creation and cleanup are outside scan timing. The largest run splits the inputs into two disjoint sets of 500 directories and validates both projections, then requests all directories together to verify partial coverage at the normal entry limit. The benchmark removes its own generated fixture directory on normal exit.

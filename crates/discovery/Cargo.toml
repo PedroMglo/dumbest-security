@@ -36,3 +36,7 @@ harness = false
 [[test]]
 name = "watch"
 harness = false
+
+[[bench]]
+name = "scale"
+harness = false

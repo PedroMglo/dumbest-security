@@ -8,6 +8,8 @@ use super::{
 use serde::{Deserialize, Serialize};
 
 pub const DOMAIN: &str = "domain.synthetic";
+/// One of the 20,000 graph slots is reserved for the source.
+pub const MAX_PROFILES: usize = 19_999;
 pub const MAX_BYTES: usize = 512 * 1024;
 macro_rules! profile_labels {
     ($($variant:ident => $name:literal),+ $(,)?) => {
@@ -102,7 +104,7 @@ impl Snapshot {
             || self.started_ns < 0
             || self.completed_ns < self.started_ns
             || self.profiles.len() as u64 != self.summary.unique_candidates
-            || self.profiles.len() >= 20000
+            || self.profiles.len() > MAX_PROFILES
         {
             return Err(GraphError::InvalidEvidence);
         }
@@ -132,7 +134,7 @@ pub fn filename_graph<'a>(
     profiles: impl Iterator<Item = &'a str>,
 ) -> Result<ValidatedGraph, GraphError> {
     use graph::{validate, Coverage, Method, Node, Observation, ScanRun, SourceType};
-    if !summary.valid() || summary.unique_candidates >= 20000 {
+    if !summary.valid() || summary.unique_candidates > MAX_PROFILES as u64 {
         return Err(GraphError::InvalidEvidence);
     }
     let mut graph = Graph {

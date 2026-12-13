@@ -18,6 +18,8 @@ pub fn classify(name: &str) -> Option<CandidateKind> {
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub entries: u64,
+    /// Maximum distinct filename candidates retained in this scan.
+    pub candidates: usize,
     /// Sum of logical lengths of regular-file visits. No target data is read.
     pub logical_bytes: u64,
     pub depth: usize,
@@ -27,6 +29,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             entries: 10_000,
+            candidates: 1_000_000,
             logical_bytes: u64::MAX,
             depth: 32,
             time: Duration::from_secs(30),
@@ -36,6 +39,7 @@ impl Default for Limits {
 impl Limits {
     pub fn valid(self) -> bool {
         (1..=1_000_000).contains(&self.entries)
+            && (1..=1_000_000).contains(&self.candidates)
             && self.logical_bytes > 0
             && self.depth <= 64
             && !self.time.is_zero()
@@ -199,7 +203,10 @@ mod linux {
                 if let Some(profile) = profiles::classify_path(path) {
                     if !self.seen_candidates.contains(path) {
                         let len = path.as_os_str().as_bytes().len();
-                        if len > 16384 || self.path_bytes + len > PATH_BUDGET {
+                        if self.report.candidates.len() >= self.limits.candidates
+                            || len > 16384
+                            || self.path_bytes + len > PATH_BUDGET
+                        {
                             self.report.skip(SkipReason::BudgetExhausted);
                             self.stopped = true;
                             return;
@@ -246,6 +253,7 @@ mod linux {
                 self.report.skip(SkipReason::InaccessibleOrChanged);
                 return;
             };
+            let first_candidate = self.report.candidates.len();
             for entry in children {
                 if self.stopped {
                     break;
@@ -261,8 +269,31 @@ mod linux {
                     }
                 }
             }
+            // A pinned handle can outlive its binding to the authorized name.
+            // Never attribute stale observations to the replacement directory.
+            let current = match parent {
+                Some(parent) => self.guard.child(parent, path),
+                None => self.guard.target(path),
+            }
+            .and_then(|f| f.metadata());
+            if !current.is_ok_and(|after| same_directory(&meta, &after)) {
+                self.report.candidates.truncate(first_candidate);
+                self.report.skip(SkipReason::InaccessibleOrChanged);
+                self.stopped = true;
+            }
         }
     }
+
+    fn same_directory(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+        after.is_dir()
+            && before.dev() == after.dev()
+            && before.ino() == after.ino()
+            && before.ctime() == after.ctime()
+            && before.ctime_nsec() == after.ctime_nsec()
+            && before.mtime() == after.mtime()
+            && before.mtime_nsec() == after.mtime_nsec()
+    }
+
     pub fn scan(
         guard: &OfflineGuard,
         targets: &[PathBuf],
@@ -330,6 +361,13 @@ mod linux {
         }
         if walker.watch.as_ref().is_some_and(|w| w.failed) {
             return Err("watch_unavailable");
+        }
+        if !walker.stopped {
+            if cancel.load(Ordering::Relaxed) {
+                walker.report.skip(SkipReason::Cancelled);
+            } else if Instant::now() >= walker.deadline {
+                walker.report.skip(SkipReason::BudgetExhausted);
+            }
         }
         walker.report.profile_registry_version = profiles::REGISTRY_VERSION;
         walker.report.normalize();

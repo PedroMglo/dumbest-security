@@ -16,7 +16,7 @@ pub fn snapshot(
     if !report.structurally_valid() || report.profile_registry_version != REGISTRY_VERSION {
         return Err(GraphError::InvalidEvidence);
     }
-    if report.candidates.len() >= 20_000 {
+    if report.candidates.len() > ds_domain::snapshot::MAX_PROFILES {
         return Err(GraphError::Limit);
     }
     if report.candidates.iter().any(|c| {

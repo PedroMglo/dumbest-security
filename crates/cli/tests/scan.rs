@@ -913,3 +913,55 @@ fn timeline_knowledge_cutoff_and_review_evidence() {
         .iter()
         .any(|f| f["rule"] == "rotation_with_recorded_consumer"));
 }
+
+#[test]
+fn candidate_limit_preserves_partial_coverage_for_sqlite_and_pipes() {
+    use std::os::unix::fs::DirBuilderExt;
+    let f = Fixture::new();
+    let keys = f.keys();
+    let dir = f.0.join("db");
+    let root = f.0.join("scope");
+    for d in [&dir, &root] {
+        fs::DirBuilder::new().mode(0o700).create(d).unwrap();
+    }
+    for i in 0..3 {
+        fs::write(root.join(format!("SYNTHETIC-CANARY-{i}.env")), b"").unwrap();
+    }
+    let (db, key, path) = (
+        dir.to_str().unwrap(),
+        keys.to_str().unwrap(),
+        root.to_str().unwrap(),
+    );
+    for invalid in ["0", "1000001", "bad"] {
+        assert_eq!(
+            cli(&["scan", "--max-candidates", invalid, path])
+                .status
+                .code(),
+            Some(1)
+        );
+    }
+    let exact = query(&["scan", "--summary", "--max-candidates", "3", path]);
+    assert_eq!(exact["complete_within_requested_scope"], true);
+    let save = cli(&[
+        "scan",
+        "--summary",
+        "--max-candidates",
+        "2",
+        "--save",
+        db,
+        key,
+        "lab",
+        "r1",
+        path,
+    ]);
+    assert_eq!(save.status.code(), Some(2));
+    let coverage = query(&["coverage", db, key, "lab", "r1"]);
+    assert_eq!(coverage["unique_candidates"], 2);
+    assert_eq!(coverage["skipped"]["budget_exhausted"], 1);
+    assert_eq!(coverage["complete_within_requested_scope"], false);
+    let wire = cli(&["scan", "--snapshot", "--max-candidates", "2", path]);
+    assert_eq!(wire.status.code(), Some(2));
+    let snapshot: serde_json::Value = serde_json::from_slice(&wire.stdout).unwrap();
+    assert_eq!(snapshot["summary"], coverage);
+    assert!(!snapshot.to_string().contains("CANARY"));
+}
