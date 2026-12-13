@@ -105,6 +105,8 @@ pub struct OfflineGuard {
     mounts: MountPolicy,
     _not_send: std::marker::PhantomData<std::rc::Rc<()>>,
 }
+/// Evidence of a successful default-deny filter for in-memory computation.
+pub struct MemoryGuard(std::marker::PhantomData<std::rc::Rc<()>>);
 impl OfflineGuard {
     pub fn enter() -> Result<Self, GuardError> {
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -130,8 +132,9 @@ impl OfflineGuard {
     /// Irreversible second filter for a dedicated computation worker with
     /// its entire input already in memory. No file, IPC or process creation.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    pub fn restrict_to_memory(self) -> Result<(), GuardError> {
-        linux::memory_only()
+    pub fn restrict_to_memory(self) -> Result<MemoryGuard, GuardError> {
+        linux::memory_only()?;
+        Ok(MemoryGuard(std::marker::PhantomData))
     }
     pub fn mounts(&self) -> &MountPolicy {
         &self.mounts

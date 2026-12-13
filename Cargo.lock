@@ -116,6 +116,7 @@ dependencies = [
  "ds-isolation",
  "libc",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

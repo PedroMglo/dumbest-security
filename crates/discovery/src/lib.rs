@@ -5,6 +5,7 @@ use std::{
     time::Duration,
 };
 
+pub mod formats;
 pub mod profiles;
 pub mod projection;
 

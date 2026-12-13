@@ -10,6 +10,7 @@ ds-domain.workspace = true
 ds-isolation.workspace = true
 libc.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
@@ -20,4 +21,8 @@ harness = false
 
 [[bench]]
 name = "inventory"
+harness = false
+
+[[test]]
+name = "formats"
 harness = false

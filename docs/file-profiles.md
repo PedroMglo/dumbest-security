@@ -37,3 +37,9 @@ All regular files in authorized scope are considered for metadata classification
 5. Coverage report records unsupported formats, opaque files, parser limits and errors instead of claiming complete secret detection.
 
 All content-reading code and adapters must be Rust-first and meet ADR-006/007 isolation gates before enablement. No new dependencies, network paths or content reader introduced in this increment. Synthetic Rust tests cover the routing rules.
+
+## Isolated format experiment
+
+The separate Rust formats module accepts at most 8 KiB of already resident synthetic bytes. Its API requires a MemoryGuard issued after the network filter and a second Seccomp filter with a default deny action. The standalone formats test uses 18 byte fixtures, including malformed objects, label-only JSON and assignment hints, ambiguous text, binary magic and armor markers. It checks refusal of file opening and socket creation. This experiment has no input path in the CLI.
+
+A header does not establish a valid container, key or certificate. Field labels are case-insensitive top-level hints. Nested fields, encodings other than UTF-8, structured YAML/TOML, archive expansion, unlock, value verification and template execution are unsupported. No claim about precision or recall on real data. The computation profile permits no read, write, open, mmap, socket or exec call. A reviewed input transfer, output projection and memory/resource limits remain prerequisites for an actual content worker.
