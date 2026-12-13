@@ -46,6 +46,53 @@ fn tag<'a>(
 }
 
 impl SqliteGraphCatalog {
+    /// Verify the join between an immutable graph and its local history.
+    /// No path bytes are needed to check the observation-to-index mapping.
+    pub(super) fn check_history(
+        &self,
+        run: &RunId,
+        graph: &ValidatedGraph,
+    ) -> Result<(), StorageError> {
+        let g = graph.graph();
+        let row:Option<(String, Vec<u8>)> = self.connection.query_row(
+            "SELECT completed_at,summary FROM history WHERE snapshot_id=?1 AND domain_id=?2 AND sequence>0",
+            params![run.as_str(),self.domain],|r|Ok((r.get(0)?,r.get(1)?))
+        ).optional().map_err(|_|Corrupt)?;
+        let (completed, bytes) = row.ok_or(Corrupt)?;
+        let summary = Summary::decode(&bytes).ok_or(Corrupt)?;
+        if g.scan_runs.len() != 1
+            || g.scan_runs[0].completed_at.as_deref() != Some(&completed)
+            || summary.unique_candidates != g.observations.len() as u64
+            || g.nodes.len() != g.observations.len() + 1
+            || !g.relationships.is_empty()
+            || summary.complete_within_requested_scope == graph.has_incomplete_coverage()
+        {
+            return Err(Corrupt);
+        }
+        let mut stmt = self
+            .connection
+            .prepare("SELECT ordinal,profile FROM locations WHERE snapshot_id=?1 ORDER BY ordinal")
+            .map_err(|_| Corrupt)?;
+        let mut rows = stmt.query([run.as_str()]).map_err(|_| Corrupt)?;
+        for (i, o) in g.observations.iter().enumerate() {
+            let row = rows.next().map_err(|_| Corrupt)?.ok_or(Corrupt)?;
+            let ordinal: usize = row.get(0).map_err(|_| Corrupt)?;
+            let profile: String = row.get(1).map_err(|_| Corrupt)?;
+            if ordinal != i
+                || o.subject_id != format!("occ.{i:05}")
+                || o.method != Method::Filename
+                || o.observed_at != completed
+                || o.rule_id != format!("profile.v{}.{}", summary.profile_registry_version, profile)
+            {
+                return Err(Corrupt);
+            }
+        }
+        if rows.next().map_err(|_| Corrupt)?.is_some() {
+            return Err(Corrupt);
+        }
+        Ok(())
+    }
+
     pub fn record_scan(
         &mut self,
         run: &RunId,
@@ -205,5 +252,45 @@ impl CoverageReader for SqliteGraphCatalog {
                 .ok_or(Corrupt)
         })
         .transpose()
+    }
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_valid_sql_with_history_inconsistent_with_graph() {
+        let mut db = SqliteGraphCatalog::in_memory("domain.test", ValidationMode::Catalog).unwrap();
+        db.connection
+            .execute_batch(include_str!(
+                "../../../../migrations/sqlite/0004_history.sql"
+            ))
+            .unwrap();
+        db.connection
+            .execute("INSERT INTO local_identity VALUES(1,?1)", [[1u8; 32]])
+            .unwrap();
+        let run = RunId::parse("one").unwrap();
+        let report = ScanReport {
+            visited: 1,
+            ..Default::default()
+        };
+        let at = "2026-01-01T00:00:00Z";
+        let graph = ds_discovery::projection::snapshot(&report, "domain.test", at, at).unwrap();
+        db.record_scan(&run, &graph, &report, &["/synthetic".into()], false)
+            .unwrap();
+        db.check_history(&run, &graph).unwrap();
+        db.connection
+            .execute(
+                "INSERT INTO locations VALUES ('one',zeroblob(32),0,0,'dotenv')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(db.check_history(&run, &graph), Err(Corrupt));
+        db.connection
+            .execute_batch(
+                "DELETE FROM locations; UPDATE history SET completed_at='2026-01-01T00:00:01Z'",
+            )
+            .unwrap();
+        assert_eq!(db.check_history(&run, &graph), Err(Corrupt));
     }
 }

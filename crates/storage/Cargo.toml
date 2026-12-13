@@ -25,3 +25,6 @@ postgres-synthetic = []
 [[test]]
 name = "postgres_synthetic"
 required-features = ["postgres-synthetic"]
+
+[dev-dependencies]
+ds-discovery.workspace = true

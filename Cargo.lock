@@ -319,6 +319,7 @@ dependencies = [
 name = "ds-storage"
 version = "0.1.0"
 dependencies = [
+ "ds-discovery",
  "ds-domain",
  "ds-isolation",
  "getrandom 0.4.4",

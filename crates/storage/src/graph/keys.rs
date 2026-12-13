@@ -60,7 +60,7 @@ pub(super) fn unlock(db: &Connection, key: &[u8; 32]) -> Result<(), StorageError
     }
     sql.push_str("'\";");
     db.execute_batch(&sql).map_err(|_| Unavailable)?;
-    db.execute_batch("PRAGMA cipher_log_level=NONE; PRAGMA cipher_memory_security=ON;")
+    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA cipher_log_level=NONE; PRAGMA cipher_memory_security=ON;")
         .map_err(|_| Unavailable)?;
     let version: String = db
         .pragma_query_value(None, "cipher_version", |r| r.get(0))

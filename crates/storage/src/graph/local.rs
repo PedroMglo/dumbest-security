@@ -169,6 +169,12 @@ impl SqliteGraphCatalog {
     }
 
     pub fn verify(&self) -> Result<(), StorageError> {
+        let identities:u32 = self.connection.query_row(
+            "SELECT count(*) FROM local_identity WHERE singleton=1 AND length(key_bytes)=32 AND key_bytes<>zeroblob(32)",
+            [],|r|r.get(0)).map_err(|_|Corrupt)?;
+        if identities != 1 {
+            return Err(Corrupt);
+        }
         let check: String = self
             .connection
             .pragma_query_value(None, "integrity_check", |r| r.get(0))
@@ -191,7 +197,8 @@ impl SqliteGraphCatalog {
             .map_err(|_| Corrupt)?;
         for row in rows {
             let id = ds_domain::RunId::parse(&row.map_err(|_| Corrupt)?).ok_or(Corrupt)?;
-            self.load_graph(&id)?.ok_or(Corrupt)?;
+            let graph = self.load_graph(&id)?.ok_or(Corrupt)?;
+            self.check_history(&id, &graph)?;
         }
         Ok(())
     }
