@@ -1,0 +1,33 @@
+# Threat model and security baseline
+
+Status: initial design, not an audited implementation. Applies to a public repository and locally executed software.
+
+## Trust boundaries and data flow
+
+User selects authorized paths or providers -> read-only collector -> local metadata observation -> validation/redaction -> local catalog -> explicitly authorized queries/exports. File contents, unlocked vault entries and provider credentials (when supported) stay inside an isolated source adapter. Future collectors must never forward raw secret values, private keys or source excerpts. A separate correlation key, if introduced, must be scoped and protected independently. Equality fingerprints and catalog metadata are also sensitive.
+
+Personal and work domains require separately configured authorization, storage and correlation keys; no cross-domain queries by default. No root scan or vault unlock as an implicit action. Network verification, clipboard/process-memory capture, automatic rotations and deletion are outside the initial scope.
+
+| Threat | Control / gate | Residual risk |
+| --- | --- | --- |
+| Path traversal, symlinks, mount escapes, file races | Descriptor-relative metadata traversal; reject symlink components, special files, device changes; explicit target selection; bounded depth/entries/time; no file content read in reference slice | Same-device bind mounts and concurrent renames are not fully contained; use controlled roots; hostile trees need stronger OS isolation |
+| Malformed input, archives, malicious plugins | Metadata-only today; later bounded parsers, sandbox, no execution, fuzzing, archive limits | Unimplemented adapters cannot be considered safe |
+| Accidental disclosure | Typed allowlisted output; no values, excerpts, raw scanner logs or provider errors; synthetic tests only | Paths and titles can contain sensitive data; local report is not safe to publish |
+| Catalog theft | Future encryption strategy, least-privilege storage, access control, backups, audit | No persistent catalog yet |
+| Cross-domain correlation | Separate keys and domains; no exposed equality oracle | Correlation engine not implemented |
+| Compromised collectors/dependencies | Capability isolation, pinned dependencies, minimal permissions, signed releases | Supply chain controls require verification |
+| False lineage / stale inventory | Evidence and confidence, separate observation time, incomplete coverage, no automatic destructive actions | Unknown usage cannot be ruled out |
+| Denial of service | Budgets, cancellation, bounded reports; later isolation and hard wall-clock limits | Blocking filesystem calls may exceed cooperative deadline |
+
+The initial scanner performs no content access and has no network client; this is not a formal OS sandbox. A process compromised under the same OS identity is outside its guarantees. The current CLI outputs metadata to local stdout; do not redirect into a public report or CI artifact.
+
+## Release/security gates
+
+- Synthetic-only fixtures, unit and adversarial regression tests; check no canary secret escapes output or exception diagnostics.
+- CI permissions contents:read; avoid pull_request_target; no production credentials in CI; pin third-party actions to reviewed immutable SHAs.
+- Add offline secret scanning and dependency/SBOM review, with pinned versions, once engines are selected. No credential validation calls.
+- Sign release artifacts and provenance, verify reproducible builds and maintain a revocation/rollback procedure before distribution.
+- Security review for every connector, runtime observer, correlation primitive and export path.
+- Follow [OWASP Secrets Management](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) and [OpenSSF Scorecard](https://github.com/ossf/scorecard).
+
+CI execution, dependency scanning, signed release pipeline and stronger sandbox are pending. Do not claim production readiness until independently tested.

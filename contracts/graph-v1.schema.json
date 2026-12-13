@@ -1,0 +1,406 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dumbest-security:graph:v1",
+  "title": "Sanitized security asset graph",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "kind": {
+                "const": "asset"
+              },
+              "asset_type": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_.-]{0,63}$"
+              },
+              "domain_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "asset_type",
+              "domain_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "kind": {
+                "const": "version"
+              },
+              "asset_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "valid_from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "valid_to": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "asset_id",
+              "ordinal"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "kind": {
+                "const": "occurrence"
+              },
+              "version_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "source_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "locator_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "source_id",
+              "locator_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "kind": {
+                "const": "source"
+              },
+              "source_type": {
+                "enum": [
+                  "filesystem",
+                  "vault",
+                  "provider",
+                  "repository",
+                  "runtime",
+                  "other"
+                ]
+              },
+              "domain_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "source_type",
+              "domain_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "kind": {
+                "const": "identity"
+              },
+              "domain_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "domain_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "kind": {
+                "const": "resource"
+              },
+              "domain_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "domain_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "kind": {
+                "const": "workload"
+              },
+              "domain_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "domain_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "kind": {
+                "const": "activity"
+              },
+              "domain_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "domain_id"
+            ]
+          }
+        ]
+      }
+    },
+    "scan_runs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "source_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "coverage": {
+            "enum": [
+              "complete",
+              "partial",
+              "unknown"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "source_id",
+          "started_at",
+          "coverage"
+        ]
+      }
+    },
+    "observations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "scan_run_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "method": {
+            "enum": [
+              "filename",
+              "metadata",
+              "static_reference",
+              "runtime_access",
+              "provider_audit",
+              "user_declaration",
+              "synthetic_test"
+            ]
+          },
+          "subject_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "rule_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          }
+        },
+        "required": [
+          "id",
+          "scan_run_id",
+          "observed_at",
+          "method",
+          "subject_id",
+          "rule_id"
+        ]
+      }
+    },
+    "relationships": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "from_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "to_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "relation": {
+            "enum": [
+              "ISSUED_BY",
+              "GENERATED_BY",
+              "STORED_IN",
+              "COPIED_FROM",
+              "REFERENCES",
+              "CONSUMED_BY",
+              "AUTHENTICATES_AS",
+              "GRANTS_ACCESS_TO",
+              "SIGNED_BY",
+              "ROTATED_TO",
+              "DEPLOYED_ON",
+              "MANAGED_BY",
+              "DEPENDS_ON",
+              "REUSES_VALUE_OF",
+              "ACCESSED_BY",
+              "VERSION_OF",
+              "OCCURRENCE_OF"
+            ]
+          },
+          "confidence": {
+            "enum": [
+              "confirmed",
+              "declared",
+              "inferred",
+              "unknown"
+            ]
+          },
+          "observation_ids": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+            }
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "valid_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "valid_to": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "from_id",
+          "to_id",
+          "relation",
+          "confidence",
+          "observation_ids",
+          "observed_at"
+        ]
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "nodes",
+    "scan_runs",
+    "observations",
+    "relationships"
+  ]
+}

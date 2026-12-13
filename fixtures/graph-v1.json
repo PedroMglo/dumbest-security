@@ -1,0 +1,294 @@
+{
+  "schema_version": 1,
+  "nodes": [
+    {
+      "id": "source.local",
+      "kind": "source",
+      "domain_id": "domain.synthetic",
+      "source_type": "filesystem"
+    },
+    {
+      "id": "source.vault",
+      "kind": "source",
+      "domain_id": "domain.synthetic",
+      "source_type": "vault"
+    },
+    {
+      "id": "asset.a",
+      "kind": "asset",
+      "domain_id": "domain.synthetic",
+      "asset_type": "password"
+    },
+    {
+      "id": "asset.b",
+      "kind": "asset",
+      "domain_id": "domain.synthetic",
+      "asset_type": "password"
+    },
+    {
+      "id": "asset.ca",
+      "kind": "asset",
+      "domain_id": "domain.synthetic",
+      "asset_type": "certificate"
+    },
+    {
+      "id": "asset.leaf",
+      "kind": "asset",
+      "domain_id": "domain.synthetic",
+      "asset_type": "certificate"
+    },
+    {
+      "id": "v.a1",
+      "kind": "version",
+      "asset_id": "asset.a",
+      "ordinal": 1
+    },
+    {
+      "id": "v.a2",
+      "kind": "version",
+      "asset_id": "asset.a",
+      "ordinal": 2
+    },
+    {
+      "id": "v.b1",
+      "kind": "version",
+      "asset_id": "asset.b",
+      "ordinal": 1
+    },
+    {
+      "id": "v.ca",
+      "kind": "version",
+      "asset_id": "asset.ca",
+      "ordinal": 1
+    },
+    {
+      "id": "v.leaf",
+      "kind": "version",
+      "asset_id": "asset.leaf",
+      "ordinal": 1
+    },
+    {
+      "id": "occ.vault",
+      "kind": "occurrence",
+      "version_id": "v.a1",
+      "source_id": "source.vault",
+      "locator_id": "loc.synthetic.vault"
+    },
+    {
+      "id": "occ.copy",
+      "kind": "occurrence",
+      "version_id": "v.a1",
+      "source_id": "source.local",
+      "locator_id": "loc.synthetic.copy"
+    },
+    {
+      "id": "identity.a",
+      "kind": "identity",
+      "domain_id": "domain.synthetic"
+    },
+    {
+      "id": "identity.b",
+      "kind": "identity",
+      "domain_id": "domain.synthetic"
+    },
+    {
+      "id": "resource.db",
+      "kind": "resource",
+      "domain_id": "domain.synthetic"
+    },
+    {
+      "id": "workload.demo",
+      "kind": "workload",
+      "domain_id": "domain.synthetic"
+    },
+    {
+      "id": "activity.issue",
+      "kind": "activity",
+      "domain_id": "domain.synthetic"
+    }
+  ],
+  "scan_runs": [
+    {
+      "id": "run.synthetic",
+      "source_id": "source.local",
+      "started_at": "2026-01-01T00:00:00Z",
+      "completed_at": "2026-01-01T00:00:00Z",
+      "coverage": "partial"
+    }
+  ],
+  "observations": [
+    {
+      "id": "obs.0",
+      "scan_run_id": "run.synthetic",
+      "observed_at": "2026-01-01T00:00:00Z",
+      "method": "synthetic_test",
+      "subject_id": "occ.copy",
+      "rule_id": "fixture.v1"
+    },
+    {
+      "id": "obs.1",
+      "scan_run_id": "run.synthetic",
+      "observed_at": "2026-01-01T00:00:00Z",
+      "method": "synthetic_test",
+      "subject_id": "v.a1",
+      "rule_id": "fixture.v1"
+    },
+    {
+      "id": "obs.2",
+      "scan_run_id": "run.synthetic",
+      "observed_at": "2026-01-01T00:00:00Z",
+      "method": "synthetic_test",
+      "subject_id": "v.a1",
+      "rule_id": "fixture.v1"
+    },
+    {
+      "id": "obs.3",
+      "scan_run_id": "run.synthetic",
+      "observed_at": "2026-01-01T00:00:00Z",
+      "method": "synthetic_test",
+      "subject_id": "v.leaf",
+      "rule_id": "fixture.v1"
+    },
+    {
+      "id": "obs.4",
+      "scan_run_id": "run.synthetic",
+      "observed_at": "2026-01-01T00:00:00Z",
+      "method": "synthetic_test",
+      "subject_id": "v.a2",
+      "rule_id": "fixture.v1"
+    },
+    {
+      "id": "obs.5",
+      "scan_run_id": "run.synthetic",
+      "observed_at": "2026-01-01T00:00:00Z",
+      "method": "synthetic_test",
+      "subject_id": "asset.a",
+      "rule_id": "fixture.v1"
+    },
+    {
+      "id": "obs.6",
+      "scan_run_id": "run.synthetic",
+      "observed_at": "2026-01-01T00:00:00Z",
+      "method": "synthetic_test",
+      "subject_id": "asset.b",
+      "rule_id": "fixture.v1"
+    },
+    {
+      "id": "obs.7",
+      "scan_run_id": "run.synthetic",
+      "observed_at": "2026-01-01T00:00:00Z",
+      "method": "synthetic_test",
+      "subject_id": "identity.a",
+      "rule_id": "fixture.v1"
+    },
+    {
+      "id": "obs.8",
+      "scan_run_id": "run.synthetic",
+      "observed_at": "2026-01-01T00:00:00Z",
+      "method": "synthetic_test",
+      "subject_id": "v.leaf",
+      "rule_id": "fixture.v1"
+    }
+  ],
+  "relationships": [
+    {
+      "id": "rel.0",
+      "from_id": "occ.copy",
+      "to_id": "occ.vault",
+      "relation": "COPIED_FROM",
+      "confidence": "declared",
+      "observation_ids": [
+        "obs.0"
+      ],
+      "observed_at": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": "rel.1",
+      "from_id": "v.a1",
+      "to_id": "v.b1",
+      "relation": "REUSES_VALUE_OF",
+      "confidence": "confirmed",
+      "observation_ids": [
+        "obs.1"
+      ],
+      "observed_at": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": "rel.2",
+      "from_id": "v.a1",
+      "to_id": "v.a2",
+      "relation": "ROTATED_TO",
+      "confidence": "confirmed",
+      "observation_ids": [
+        "obs.2"
+      ],
+      "observed_at": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": "rel.3",
+      "from_id": "v.leaf",
+      "to_id": "v.ca",
+      "relation": "SIGNED_BY",
+      "confidence": "confirmed",
+      "observation_ids": [
+        "obs.3"
+      ],
+      "observed_at": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": "rel.4",
+      "from_id": "v.a2",
+      "to_id": "workload.demo",
+      "relation": "CONSUMED_BY",
+      "confidence": "inferred",
+      "observation_ids": [
+        "obs.4"
+      ],
+      "observed_at": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": "rel.5",
+      "from_id": "asset.a",
+      "to_id": "identity.a",
+      "relation": "AUTHENTICATES_AS",
+      "confidence": "declared",
+      "observation_ids": [
+        "obs.5"
+      ],
+      "observed_at": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": "rel.6",
+      "from_id": "asset.b",
+      "to_id": "identity.b",
+      "relation": "AUTHENTICATES_AS",
+      "confidence": "declared",
+      "observation_ids": [
+        "obs.6"
+      ],
+      "observed_at": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": "rel.7",
+      "from_id": "identity.a",
+      "to_id": "resource.db",
+      "relation": "GRANTS_ACCESS_TO",
+      "confidence": "declared",
+      "observation_ids": [
+        "obs.7"
+      ],
+      "observed_at": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": "rel.8",
+      "from_id": "v.leaf",
+      "to_id": "activity.issue",
+      "relation": "GENERATED_BY",
+      "confidence": "declared",
+      "observation_ids": [
+        "obs.8"
+      ],
+      "observed_at": "2026-01-01T00:00:00Z"
+    }
+  ]
+}
