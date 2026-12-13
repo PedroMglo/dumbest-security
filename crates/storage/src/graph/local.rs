@@ -13,11 +13,16 @@ fn version(db: &Connection) -> Result<i64, StorageError> {
         .map_err(|_| Corrupt)
 }
 fn upgrade(tx: &rusqlite::Transaction<'_>) -> Result<(), StorageError> {
-    if version(tx)? != 2 {
-        return Err(Corrupt);
+    match version(tx)? {
+        2 => tx.execute_batch(REVIEWS).map_err(|_| Unavailable)?,
+        3 => {}
+        _ => return Err(Corrupt),
     }
-    tx.execute_batch(REVIEWS).map_err(|_| Unavailable)?;
-    tx.pragma_update(None, "user_version", 3)
+    tx.execute_batch(include_str!(
+        "../../../../migrations/sqlite/0006_identities.sql"
+    ))
+    .map_err(|_| Unavailable)?;
+    tx.pragma_update(None, "user_version", 4)
         .map_err(|_| Unavailable)
 }
 
@@ -145,7 +150,7 @@ impl SqliteGraphCatalog {
             tx.commit().map_err(|_| Unavailable)?;
         }
         let format = version(&connection)?;
-        if format != 3 && (writable || format != 2) {
+        if format != 4 && (writable || !matches!(format, 2 | 3)) {
             return Err(Corrupt);
         }
         for (key, value) in [
@@ -208,7 +213,7 @@ impl SqliteGraphCatalog {
             }
         }
         // Migrate only the verified backup, never the source.
-        if version(&target.connection)? == 2 {
+        if version(&target.connection)? < 4 {
             let tx = target.connection.transaction().map_err(|_| Unavailable)?;
             upgrade(&tx)?;
             tx.commit().map_err(|_| Unavailable)?;
@@ -237,7 +242,10 @@ impl SqliteGraphCatalog {
                 return Err(Corrupt);
             }
         }
-        if version(&self.connection)? == 3 {
+        if version(&self.connection)? == 4 {
+            self.verify_identities()?;
+        }
+        if version(&self.connection)? >= 3 {
             self.verify_reviews()?;
         }
         let mut stmt = self

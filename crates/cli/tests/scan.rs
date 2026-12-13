@@ -1251,3 +1251,74 @@ fn overview_summarizes_one_snapshot_with_closed_labels() {
         stored
     );
 }
+
+#[test]
+fn explicit_identity_across_runs_and_corrections() {
+    use std::os::unix::fs::DirBuilderExt;
+    let f = Fixture::new();
+    let keys = f.keys();
+    let [dir, root, backup] = ["db", "scope", "copy"].map(|p| f.0.join(p));
+    for d in [&dir, &root, &backup] {
+        fs::DirBuilder::new().mode(0o700).create(d).unwrap();
+    }
+    let (db, key) = (dir.to_str().unwrap(), keys.to_str().unwrap());
+    let file = root.join("SYNTHETIC-CANARY.env");
+    fs::write(&file, b"synthetic").unwrap();
+    let save = |id: &str| run(&["--summary", "--save", db, key, "lab", id], &[&root]);
+    save("r1");
+    fs::rename(&file, root.join("renamed")).unwrap();
+    save("unknown");
+    fs::rename(root.join("renamed"), root.join("renamed.env")).unwrap();
+    save("r2");
+    let at = "2026-03-01T00:00:00Z";
+    let earlier = "2026-02-01T00:00:00Z";
+    let add = |r: &str, id: &str, p: &str, a: &str, v: &str, t: &str| {
+        cli(&["assign", db, key, "lab", r, "occ.00000", id, p, a, v, t])
+            .status
+            .success()
+    };
+    let members = |a: &str| {
+        query(&["members", db, key, "lab", a, at])["page"]["items"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    assert!(add("r1", "1", "0", "7", "5", at));
+    assert!(add("r1", "1", "0", "7", "5", at));
+    assert_eq!(members("7").len(), 1);
+    assert!(!add("unknown", "2", "0", "7", "5", at));
+    assert!(add("r2", "2", "0", "7", "5", at));
+    assert_eq!(members("7").len(), 2);
+    assert!(!add("r2", "2", "0", "7", "6", at));
+    assert!(!add("r2", "3", "1", "8", "5", at));
+    assert!(!add("r2", "3", "2", "8", "0", at));
+    assert!(add("r2", "3", "2", "8", "6", earlier));
+    assert_eq!(members("7").len(), 1);
+    assert_eq!(members("8")[0]["version"], 6);
+    assert_eq!(
+        query(&["members", db, key, "lab", "7", at, "--through", "2"])["page"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(add("r2", "4", "3", "0", "0", at));
+    assert!(members("8").is_empty());
+    assert_eq!(
+        query(&["members", db, key, "lab", "8", earlier])["page"]["items"][0]["event"],
+        3
+    );
+    let log = query(&["identity-events", db, key, "lab"]);
+    assert_eq!(log["page"]["through"], 4);
+    assert!(!log.to_string().contains("CANARY"));
+    assert!(!cli(&["identity-events", db, key, "other"]).status.success());
+    assert!(
+        !cli(&["members", db, key, "lab", "7", at, "--through", "5"])
+            .status
+            .success()
+    );
+    query(&["verify", db, key, "lab"]);
+    let dest = backup.to_str().unwrap();
+    query(&["copy", db, key, "lab", dest, key]);
+    assert_eq!(query(&["identity-events", dest, key, "lab"]), log);
+}

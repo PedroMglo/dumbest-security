@@ -1,5 +1,6 @@
 //! Domain-scoped snapshots, revalidated on every read.
 pub mod history;
+pub mod identities;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod keys;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

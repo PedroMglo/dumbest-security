@@ -21,6 +21,9 @@ fn main() -> std::process::ExitCode {
   profiles
   watch SECONDS DIRECTORY
   init-key KEY_DIR
+  assign ABS_DIR KEY_DIR DOMAIN RUN OCC EVENT PRIOR ASSET VERSION EFFECTIVE_AT
+  members ABS_DIR KEY_DIR DOMAIN ASSET RFC3339 [--through N] [--after N]
+  identity-events ABS_DIR KEY_DIR DOMAIN [--through N] [--after N]
   annotate ABS_DIR KEY_DIR DOMAIN RUN OCC EVENT PRIOR OWNER PURPOSE STATE EFFECTIVE_AT
   events ABS_DIR KEY_DIR DOMAIN [AFTER_SEQUENCE]
   reviews ABS_DIR KEY_DIR DOMAIN RUN RFC3339 [--through N] [--after ORDINAL]
@@ -154,10 +157,10 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         return std::process::ExitCode::SUCCESS;
     }
     if let Some(
-        command @ ("overview" | "reconcile" | "timeline" | "events" | "annotate" | "reviews"
-        | "from-snapshot" | "snapshot" | "identity" | "trace" | "plan" | "find"
-        | "catalog" | "lineage" | "review" | "impact" | "demo" | "verify" | "copy"
-        | "coverage" | "history" | "diff"),
+        command @ ("assign" | "members" | "identity-events" | "overview" | "reconcile" | "timeline"
+        | "events" | "annotate" | "reviews" | "from-snapshot" | "snapshot" | "identity"
+        | "trace" | "plan" | "find" | "catalog" | "lineage" | "review" | "impact"
+        | "demo" | "verify" | "copy" | "coverage" | "history" | "diff"),
     ) = cmd.to_str()
     {
         let Ok(guard) = ds_isolation::OfflineGuard::enter() else {

@@ -25,14 +25,14 @@ macro_rules! labels {
 labels!(Purpose,Unknown=>"unknown",Personal=>"personal",Test=>"test",Backup=>"backup",Service=>"service");
 labels!(State,Pending=>"pending",Investigate=>"investigate",Reviewed=>"reviewed");
 
-fn nanos(s: &str) -> Result<i64, StorageError> {
+pub(super) fn nanos(s: &str) -> Result<i64, StorageError> {
     graph::timestamp(s)
         .ok()
         .and_then(|d| d.timestamp_nanos_opt())
         .filter(|n| *n >= 0)
         .ok_or(InvalidRecord)
 }
-fn ordinal(s: &str) -> Result<u32, StorageError> {
+pub(super) fn ordinal(s: &str) -> Result<u32, StorageError> {
     let n = s
         .strip_prefix("occ.")
         .and_then(|v| v.parse::<u32>().ok())

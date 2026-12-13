@@ -1,6 +1,6 @@
 # Encrypted local history
 
-The experimental persistent format is version 3. Encrypted version 2 catalogs open read-only. Use the existing copy command to create and verify a new version 3 catalog before appending scans or reviews. Migration is transactional on the destination. The source remains untouched. New writes require SQLCipher 4, a local 0700 catalog directory and a separate local 0700 key directory. Use a protected, nonsynchronized volume. The README demo uses separate temporary directories in the checkout for synthetic tests only. Use separate protection for the key in any future deployment. The CLI rejects saved scan roots that overlap either directory by normalized path. Keep both directories outside all scan scopes, including aliases and bind mounts. Never publish either directory.
+The experimental persistent format is version 4. Encrypted versions 2 and 3 of the catalog open read-only. Use the existing copy command to create and verify a new version 4 catalog before appending scans, reviews or identity declarations. Migration is transactional on the destination. The source remains untouched. New writes require SQLCipher 4, a local 0700 catalog directory and a separate local 0700 key directory. Use a protected, nonsynchronized volume. The README demo uses separate temporary directories in the checkout for synthetic tests only. Use separate protection for the key in any future deployment. The CLI rejects saved scan roots that overlap either directory by normalized path. Keep both directories outside all scan scopes, including aliases and bind mounts. Never publish either directory.
 
 Run `init-key KEY_DIR` once for a fresh empty directory. This uses the OS random source to create a 32-byte owner-only key file exclusively. A wrong or missing key refuses access. Key bytes never appear in arguments. The application clears its Rust key buffer and raw-key statement on drop. This does not guarantee erasure of native library or OS buffers. Never enable SQL tracing. Losing the key loses the catalog. There is no plaintext fallback or in-place conversion of the earlier unsupported plaintext preview. Retain the older synthetic fixture for a new scan.
 
@@ -45,3 +45,20 @@ Use `reconcile DB KEYS DOMAIN FIRST SECOND` with two immutable runs in increasin
 Filter with `--profile ID` (either side) and `--status STATUS`. Up to 100 matches are returned per page. Pass the numeric `next_after` value to `--after` with the same runs and filters. A rename can produce two one-sided observations. Never infer creation, deletion or rotation from this view.
 
 The `reviews` command also accepts `--profile ID`, `--purpose unknown|service|personal|test|backup` and `--requires-review true|false`. A previously reviewed location can still require attention after a rescan. All filters apply before pagination.
+
+## Declared asset and version membership
+
+Use synthetic numeric identifiers within a single local catalog. For example, after saving two scans with one registered candidate each, run the following commands with the same DB, KEYS and domain as the scans.
+
+```text
+assign DB KEYS lab r1 occ.00000 1 0 7 5 2026-03-01T00:00:00Z
+assign DB KEYS lab r2 occ.00000 2 0 7 5 2026-03-02T00:00:00Z
+members DB KEYS lab 7 2026-03-03T00:00:00Z
+assign DB KEYS lab r2 occ.00000 3 2 0 0 2026-03-02T00:00:00Z
+members DB KEYS lab 7 2026-03-03T00:00:00Z --through 2
+identity-events DB KEYS lab --after 0
+```
+
+After the occurrence, supply a unique positive u32 event ID, the preceding event for that run and occurrence (zero initially), asset ID, asset-local version ID and effective time. Two zeros withdraw an existing declaration. Exact retries return the original sequence. Conflicting or stale writes fail. The latest committed declaration effective by the requested instant wins, including backdated corrections. Pin the returned through sequence on subsequent pages and use next_after as the cursor. Each page contains at most 100 records. Journal timestamps use Unix nanoseconds.
+
+Membership is explicit and applies only to the named occurrence. A rescan or a rename needs fresh evidence. Unmatched files have no addressable occurrence. The immutable snapshot, its identity query and its impact graph retain their original evidence. No declaration implies verified equality, permission to rotate, or absence elsewhere.

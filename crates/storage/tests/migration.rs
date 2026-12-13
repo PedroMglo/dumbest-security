@@ -127,6 +127,66 @@ fn main() {
         assert!(c.execute("DELETE FROM review_events", []).is_err());
     }
     assert_eq!(fs::read(&file).unwrap(), before);
+    let v3 = root.join("v3");
+    let v4 = root.join("v4");
+    for d in [&v3, &v4] {
+        fs::DirBuilder::new().mode(0o700).create(d).unwrap();
+    }
+    let file3 = v3.join("catalog.sqlite");
+    fs::copy(&file, &file3).unwrap();
+    let c = open(&file3);
+    c.execute_batch(include_str!("../../../migrations/sqlite/0005_reviews.sql"))
+        .unwrap();
+    c.execute_batch("PRAGMA user_version=3").unwrap();
+    drop(c);
+    let bytes = fs::read(&file3).unwrap();
+    assert!(Db::edit_existing(&guard, &v3, &keys, domain).is_err());
+    let source = Db::local(&guard, &v3, &keys, domain, false).unwrap();
+    source.copy_to(&guard, &v4, &keys).unwrap();
+    assert_eq!(fs::read(&file3).unwrap(), bytes);
+    let mut target = Db::edit_existing(&guard, &v4, &keys, domain).unwrap();
+    for event in 1..=101 {
+        target
+            .declare_identity(
+                &run,
+                "occ.00000",
+                ds_storage::graph::identities::Declaration {
+                    event,
+                    prior: (event > 1).then_some(event - 1),
+                    asset: 1,
+                    version: event,
+                    effective: at,
+                },
+            )
+            .unwrap();
+    }
+    let page = target.identity_page(None, None, 0).unwrap();
+    assert_eq!(page.next_after, Some(100));
+    assert_eq!(
+        target
+            .identity_page(None, Some(page.through), 100)
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    assert_eq!(
+        target
+            .identity_page(Some((1, at)), None, 0)
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    target.verify().unwrap();
+    drop(target);
+    let c = open(&v4.join("catalog.sqlite"));
+    assert!(c
+        .execute("UPDATE identity_events SET version=9", [])
+        .is_err());
+    assert!(c.execute("DELETE FROM identity_events", []).is_err());
+    drop(c);
+    drop(source);
     fs::remove_dir_all(&root).unwrap();
 }
 

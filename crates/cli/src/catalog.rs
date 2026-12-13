@@ -101,6 +101,9 @@ pub fn query(
     mut args: impl Iterator<Item = OsString>,
 ) -> Option<Value> {
     use ds_domain::graph::{decode, ValidationMode};
+    if matches!(cmd, "assign" | "members" | "identity-events") {
+        return identities(guard, cmd, args);
+    }
     if matches!(cmd, "reviews" | "annotate" | "events") {
         return reviews(guard, cmd, args);
     }
@@ -350,4 +353,68 @@ fn reviews(
         }
     }
     Some(json!({"schema_version":1,"page":db.reviews(&run,&at,filter).ok()?}))
+}
+
+fn identities(
+    guard: &OfflineGuard,
+    cmd: &str,
+    mut args: impl Iterator<Item = OsString>,
+) -> Option<Value> {
+    if cmd == "assign" {
+        use ds_storage::graph::identities::Declaration;
+        let s = Selection::parse(&mut args)?;
+        let occurrence = args.next()?.into_string().ok()?;
+        let event = args.next()?.to_str()?.parse().ok()?;
+        let prior: u32 = args.next()?.to_str()?.parse().ok()?;
+        let asset = args.next()?.to_str()?.parse().ok()?;
+        let version = args.next()?.to_str()?.parse().ok()?;
+        let effective = args.next()?.into_string().ok()?;
+        if args.next().is_some() {
+            return None;
+        }
+        let mut db = SqliteGraphCatalog::edit_existing(guard, &s.dir, &s.keys, &s.domain).ok()?;
+        let seq = db
+            .declare_identity(
+                &s.run,
+                &occurrence,
+                Declaration {
+                    event,
+                    prior: (prior != 0).then_some(prior),
+                    asset,
+                    version,
+                    effective: &effective,
+                },
+            )
+            .ok()?;
+        return Some(json!({"schema_version":1,"sequence":seq}));
+    }
+    let dir = PathBuf::from(args.next()?);
+    let keys = PathBuf::from(args.next()?);
+    let domain = args.next()?.into_string().ok()?;
+    let membership = if cmd == "members" {
+        Some((
+            args.next()?.to_str()?.parse().ok()?,
+            args.next()?.into_string().ok()?,
+        ))
+    } else {
+        None
+    };
+    let (mut through, mut after) = (None, None);
+    while let Some(flag) = args.next() {
+        let n = args.next()?.to_str()?.parse().ok()?;
+        match flag.to_str()? {
+            "--through" if through.is_none() => through = Some(n),
+            "--after" if after.is_none() => after = Some(n),
+            _ => return None,
+        }
+    }
+    let db = SqliteGraphCatalog::local(guard, &dir, &keys, &domain, false).ok()?;
+    let page = db
+        .identity_page(
+            membership.as_ref().map(|(id, t)| (*id, t.as_str())),
+            through,
+            after.unwrap_or(0),
+        )
+        .ok()?;
+    Some(json!({"schema_version":1,"page":page}))
 }
