@@ -145,6 +145,7 @@ impl OfflineGuard {
     /// its entire input already in memory. No file, IPC or process creation.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     pub fn restrict_to_memory(self) -> Result<MemoryGuard, GuardError> {
+        linux::bound_worker()?;
         linux::memory_only()?;
         Ok(MemoryGuard(std::marker::PhantomData))
     }
@@ -336,6 +337,42 @@ mod linux {
             ],
             &[],
         )
+    }
+
+    pub(super) fn bound_worker() -> Result<(), GuardError> {
+        let failed = GuardError::FilterUnavailable;
+        // SAFETY: called during single-threaded startup. Install a real-time
+        // deadline even if SIGALRM was ignored or masked by the launcher.
+        unsafe {
+            let mut signals = std::mem::zeroed();
+            if libc::sigemptyset(&mut signals) != 0
+                || libc::sigaddset(&mut signals, libc::SIGALRM) != 0
+                || libc::signal(libc::SIGALRM, libc::SIG_DFL) == libc::SIG_ERR
+                || libc::sigprocmask(libc::SIG_UNBLOCK, &signals, std::ptr::null_mut()) != 0
+            {
+                return Err(failed);
+            }
+            let remaining = libc::alarm(15);
+            if (1..15).contains(&remaining) {
+                libc::alarm(remaining);
+            }
+            for (resource, cap) in [
+                (libc::RLIMIT_AS, 256 * 1024 * 1024),
+                (libc::RLIMIT_CPU, 10),
+                (libc::RLIMIT_CORE, 0),
+            ] {
+                let mut limit = std::mem::zeroed();
+                if libc::getrlimit(resource, &mut limit) != 0 {
+                    return Err(failed);
+                }
+                limit.rlim_cur = limit.rlim_cur.min(cap);
+                limit.rlim_max = limit.rlim_cur;
+                if libc::setrlimit(resource, &limit) != 0 {
+                    return Err(failed);
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn connected_only() -> Result<(), GuardError> {

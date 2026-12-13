@@ -70,6 +70,18 @@ fn isolated_broker_rejects_noncanonical_data_and_conflicts() {
     assert!(loaded.status.success());
     assert_eq!(Summary::decode(&loaded.stdout), Summary::decode(&first));
     assert!(pg.sql("DO $$ BEGIN IF (SELECT count(*) FROM ds_private.coverage_v1)<>1 THEN RAISE EXCEPTION 'count'; END IF; END $$"));
+    // Even a structurally valid bytea returned by the server must pass the
+    // same typed boundary before it can reach stdout.
+    assert!(pg.sql(
+        "INSERT INTO ds_private.coverage_v1 VALUES (2,convert_to('SYNTHETIC-CANARY','UTF8'))"
+    ));
+    refused("get", "2", b"");
+    use std::os::unix::fs::PermissionsExt;
+    let endpoint = pg.root.join(".s.PGSQL.55436");
+    std::fs::set_permissions(&endpoint, std::fs::Permissions::from_mode(0o770)).unwrap();
+    refused("get", "1", b"");
+    std::fs::set_permissions(&endpoint, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(invoke("get", "1", b"").status.success());
     assert!(pg.sql("GRANT UPDATE ON ds_private.coverage_v1 TO ds_coverage"));
     refused("get", "1", b"");
     assert!(pg.sql("REVOKE UPDATE ON ds_private.coverage_v1 FROM ds_coverage"));

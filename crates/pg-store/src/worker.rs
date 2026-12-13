@@ -137,29 +137,6 @@ pub fn run() -> Option<serde_json::Value> {
         return None;
     }
     let pinned = ds_isolation::pin_postgres_endpoint(&dir, port).ok()?;
-    // Reset inherited signal disposition and mask. Enforce limits before
-    // opening the stream, even if a parent ignored or blocked SIGALRM.
-    // SAFETY: single-threaded, initialized sigset and scalar resource limits.
-    unsafe {
-        let mut signals = std::mem::zeroed();
-        if libc::sigemptyset(&mut signals) != 0
-            || libc::sigaddset(&mut signals, libc::SIGALRM) != 0
-            || libc::signal(libc::SIGALRM, libc::SIG_DFL) == libc::SIG_ERR
-            || libc::sigprocmask(libc::SIG_UNBLOCK, &signals, std::ptr::null_mut()) != 0
-        {
-            return None;
-        }
-        libc::alarm(15);
-        let mut limit = std::mem::zeroed();
-        if libc::getrlimit(libc::RLIMIT_AS, &mut limit) != 0 {
-            return None;
-        }
-        limit.rlim_cur = limit.rlim_cur.min(256 * 1024 * 1024);
-        limit.rlim_max = limit.rlim_cur;
-        if libc::setrlimit(libc::RLIMIT_AS, &limit) != 0 {
-            return None;
-        }
-    }
     let stream = UnixStream::connect(format!("/proc/self/fd/{}", pinned.as_raw_fd())).ok()?;
     drop(pinned);
     stream.set_nonblocking(true).ok()?;

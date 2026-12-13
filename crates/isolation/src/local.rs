@@ -231,6 +231,7 @@ pub fn pin_postgres_endpoint(dir: &Path, port: u16) -> Result<File, GuardError> 
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     let policy = MountPolicy::current()?;
     super::linux::check_startup(&policy)?;
+    super::linux::bound_worker()?;
     super::linux::unix_only()?;
     if port == 0 || unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
         return Err(GuardError::FilterUnavailable);

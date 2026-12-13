@@ -98,6 +98,34 @@ fn main() {
         libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
         "child lost network guard or exec failed"
     );
+    // A launcher can ignore or mask the watchdog signal. The isolated
+    // worker must restore it and preserve an earlier, shorter deadline.
+    // SAFETY: standalone single-threaded synthetic process, no live locks.
+    let timed = unsafe { libc::fork() };
+    assert!(timed >= 0);
+    if timed == 0 {
+        // SAFETY: initialized signal set and current process only.
+        unsafe {
+            let mut mask = std::mem::zeroed();
+            assert_eq!(libc::sigemptyset(&mut mask), 0);
+            assert_eq!(libc::sigaddset(&mut mask, libc::SIGALRM), 0);
+            assert_eq!(
+                libc::sigprocmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut()),
+                0
+            );
+            assert_ne!(libc::signal(libc::SIGALRM, libc::SIG_IGN), libc::SIG_ERR);
+            libc::alarm(1);
+        }
+        let _memory = guard.restrict_to_memory().unwrap();
+        let now = std::time::Instant::now();
+        while now.elapsed().as_secs() < 3 {
+            std::hint::spin_loop();
+        }
+        std::process::exit(1);
+    }
+    assert_eq!(unsafe { libc::waitpid(timed, &mut status, 0) }, timed);
+    assert!(libc::WIFSIGNALED(status));
+    assert_eq!(libc::WTERMSIG(status), libc::SIGALRM);
     let flag = ds_isolation::cancellation_flag().unwrap();
     assert_eq!(unsafe { libc::raise(libc::SIGINT) }, 0);
     assert!(flag.load(std::sync::atomic::Ordering::Relaxed));
