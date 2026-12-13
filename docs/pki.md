@@ -14,3 +14,17 @@ Run `cargo test --offline --locked -p ds-pki --test certificates`. rcgen generat
 `inspect_synthetic_graph` accepts a guarded bundle and a caller-supplied observation second. It runs the parser internally. Each position becomes a separate certificate asset with a version, occurrence and synthetic observation. A matching public key does not merge assets or establish renewal. Each candidate signature yields an inferred SIGNED_BY edge with both observation IDs. A graph may contain several candidates or cycles. Coverage stays partial. The domain validator refuses the resulting graph in catalog mode.
 
 The inclusive final second of certificate validity becomes the exclusive start of the next second in graph-v1. An unrepresentable bound refuses the projection. Integration tests traverse potential impact from a root through a cross-signed CA, exclude a same-name unrelated CA and check expiry on both sides of that boundary. The projection stays within the sealed test process.
+
+## Synthetic store and deployment connectors
+
+The inventory distinguishes a missing extended key usage extension from explicit server authentication, client authentication, code signing, email protection, time stamping, OCSP signing and any usage. Unknown purposes contribute only a count. These declarations alone cannot authorize use.
+
+`inspect_synthetic_context` takes the same memory guard, public bundle and observation second as the graph projection, plus one in-memory JSON object. The example uses positions from the six-certificate test bundle.
+
+```json
+{"schema_version":1,"stores":[[7,3],[7,1]],"deployments":[[7,0],[8,5]]}
+```
+
+Each pair consists of a positive u16 synthetic slot and a zero-based certificate position in that exact bundle. Store slots are resources and deployment slots are workloads in independent namespaces. Both lists are required. The envelope permits 1 to 64 references in 4096 bytes. It rejects repeated pairs per connector, missing positions, unknown fields and malformed values. The caller must keep positions paired with their bundle. There is no persistent identifier or cross-bundle matching.
+
+Each nonempty connector emits a separate partial run. A declared REFERENCES edge records the supplied mapping and the bundle observation. Candidate signature links remain inferred. An expired certificate may still be referenced. Identical SPKI does not transfer deployments. The temporal impact query can follow a candidate signer to a declared consumer without asserting actual trust, live use or network reachability. Only synthetic validation accepts the result.

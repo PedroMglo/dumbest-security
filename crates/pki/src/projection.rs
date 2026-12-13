@@ -21,6 +21,48 @@ pub fn inspect_synthetic_graph(
     bytes: &[u8],
     observed: i64,
 ) -> Result<ValidatedGraph, Refusal> {
+    project(guard, bytes, observed, None)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Context {
+    schema_version: u8,
+    stores: Vec<(u16, u8)>,
+    deployments: Vec<(u16, u8)>,
+}
+
+/// One sealed input bundle with two optional sets of synthetic declarations.
+/// Each pair contains a positive local ID and a zero-based certificate position.
+/// A store reference carries no assertion of trust or path validation.
+pub fn inspect_synthetic_context(
+    guard: &MemoryGuard,
+    bytes: &[u8],
+    observed: i64,
+    context: &[u8],
+) -> Result<ValidatedGraph, Refusal> {
+    if context.len() > 4096 {
+        return Err(Refusal::Size);
+    }
+    if context.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(Refusal::Malformed);
+    }
+    let ctx: Context = serde_json::from_slice(context).map_err(|_| Refusal::Malformed)?;
+    if ctx.schema_version != 1 || ctx.stores.len() + ctx.deployments.len() == 0 {
+        return Err(Refusal::Malformed);
+    }
+    if ctx.stores.len() + ctx.deployments.len() > 64 {
+        return Err(Refusal::Size);
+    }
+    project(guard, bytes, observed, Some(ctx))
+}
+
+fn project(
+    guard: &MemoryGuard,
+    bytes: &[u8],
+    observed: i64,
+    context: Option<Context>,
+) -> Result<ValidatedGraph, Refusal> {
     let at = instant(observed)?;
     let inventory = inspect(guard, bytes, observed)?;
     const DOMAIN: &str = "domain.synthetic";
@@ -92,6 +134,71 @@ pub fn inspect_synthetic_graph(
                 valid_from: None,
                 valid_to: None,
             });
+        }
+    }
+    if let Some(ctx) = context {
+        for (kind, entries) in [("store", ctx.stores), ("deployment", ctx.deployments)] {
+            if entries.is_empty() {
+                continue;
+            }
+            let source = format!("source.{kind}");
+            let run = format!("run.{kind}");
+            graph.nodes.push(Node::Source {
+                id: source.clone(),
+                domain_id: DOMAIN.into(),
+                source_type: SourceType::Other,
+            });
+            graph.scan_runs.push(ScanRun {
+                id: run.clone(),
+                source_id: source,
+                started_at: at.clone(),
+                completed_at: Some(at.clone()),
+                coverage: Coverage::Partial,
+            });
+            let mut ids = std::collections::BTreeSet::new();
+            let mut seen = std::collections::BTreeSet::new();
+            for (slot, index) in entries {
+                if slot == 0 || usize::from(index) >= inventory.certificates.len() {
+                    return Err(Refusal::InvalidProjection);
+                }
+                if !seen.insert((slot, index)) {
+                    return Err(Refusal::Duplicate);
+                }
+                let id = format!("{kind}.{slot}");
+                if ids.insert(slot) {
+                    graph.nodes.push(if kind == "store" {
+                        Node::Resource {
+                            id: id.clone(),
+                            domain_id: DOMAIN.into(),
+                        }
+                    } else {
+                        Node::Workload {
+                            id: id.clone(),
+                            domain_id: DOMAIN.into(),
+                        }
+                    });
+                }
+                let observation = format!("observation.{kind}.{slot}.{index}");
+                graph.observations.push(Observation {
+                    id: observation.clone(),
+                    scan_run_id: run.clone(),
+                    subject_id: id.clone(),
+                    method: Method::SyntheticTest,
+                    observed_at: at.clone(),
+                    rule_id: format!("x509.{kind}.v1"),
+                });
+                graph.relationships.push(Relationship {
+                    id: format!("reference.{kind}.{slot}.{index}"),
+                    from_id: id,
+                    to_id: format!("version.{index}"),
+                    relation: Relation::References,
+                    confidence: Confidence::Declared,
+                    observation_ids: vec![observation, format!("observation.{index}")],
+                    observed_at: at.clone(),
+                    valid_from: None,
+                    valid_to: None,
+                });
+            }
         }
     }
     validate(graph, DOMAIN, ValidationMode::Synthetic).map_err(|_| Refusal::InvalidProjection)

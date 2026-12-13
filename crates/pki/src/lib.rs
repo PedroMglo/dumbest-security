@@ -4,7 +4,7 @@
 //! network, locator, raw names, serials, public keys or fingerprints in output.
 mod projection;
 use ds_isolation::MemoryGuard;
-pub use projection::inspect_synthetic_graph;
+pub use projection::{inspect_synthetic_context, inspect_synthetic_graph};
 use serde::Serialize;
 use x509_parser::{
     certification_request::X509CertificationRequest,
@@ -56,7 +56,20 @@ pub enum Window {
 }
 
 #[derive(Debug, Serialize)]
+pub struct ExtendedUsage {
+    pub any: bool,
+    pub server_auth: bool,
+    pub client_auth: bool,
+    pub code_signing: bool,
+    pub email_protection: bool,
+    pub time_stamping: bool,
+    pub ocsp_signing: bool,
+    pub other_count: usize,
+}
+
+#[derive(Debug, Serialize)]
 pub struct Certificate {
+    pub extended_usage: Option<ExtendedUsage>,
     pub key_algorithm: Algorithm,
     pub not_before: i64,
     pub not_after: i64,
@@ -147,6 +160,22 @@ fn project(der: &[&[u8]], at: i64) -> Result<Inventory, Refusal> {
                 .key_usage()
                 .map_err(|_| Refusal::Malformed)?
                 .map(|u| u.value.flags),
+            extended_usage: c
+                .extended_key_usage()
+                .map_err(|_| Refusal::Malformed)?
+                .map(|e| {
+                    let u = e.value;
+                    ExtendedUsage {
+                        any: u.any,
+                        server_auth: u.server_auth,
+                        client_auth: u.client_auth,
+                        code_signing: u.code_signing,
+                        email_protection: u.email_protection,
+                        time_stamping: u.time_stamping,
+                        ocsp_signing: u.ocsp_signing,
+                        other_count: u.other.len(),
+                    }
+                }),
             alternative_names,
             self_signature_verified: c.subject().as_raw() == c.issuer().as_raw()
                 && c.verify_signature(None).is_ok(),
