@@ -17,3 +17,4 @@ build/
 
 # Rust local build output
 /target/
+.ds-synthetic-pg-*/

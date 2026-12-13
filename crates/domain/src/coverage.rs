@@ -20,9 +20,34 @@ pub struct Summary {
     pub regular_file_visits: u64,
     pub unmatched_regular_file_visits: u64,
     pub unique_candidates: u64,
+    #[serde(deserialize_with = "unique_skips")]
     pub skipped: BTreeMap<SkipReason, u64>,
     pub complete_within_requested_scope: bool,
     content_examined: bool,
+}
+fn unique_skips<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<SkipReason, u64>, D::Error> {
+    struct Skips;
+    impl<'de> serde::de::Visitor<'de> for Skips {
+        type Value = BTreeMap<SkipReason, u64>;
+        fn expecting(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+            out.write_str("unique skip reasons")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut source: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut out = BTreeMap::new();
+            while let Some((reason, count)) = source.next_entry()? {
+                if out.insert(reason, count).is_some() {
+                    return Err(serde::de::Error::custom("duplicate reason"));
+                }
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_map(Skips)
 }
 impl Summary {
     pub fn from_scan(r: &ScanReport) -> Option<Self> {
@@ -72,6 +97,15 @@ pub trait CoverageReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejects_repeated_reasons() {
+        let mut report = ScanReport::default();
+        report.skip(SkipReason::Symlink);
+        let record = serde_json::to_string(&Summary::from_scan(&report).unwrap()).unwrap();
+        assert!(Summary::decode(record.as_bytes()).is_some());
+        let invalid = record.replace(r#""symlink":1"#, r#""symlink":1,"symlink":2"#);
+        assert!(Summary::decode(invalid.as_bytes()).is_none());
+    }
     #[test]
     fn rejects_extra_fields_and_inconsistent_counts() {
         let mut v =

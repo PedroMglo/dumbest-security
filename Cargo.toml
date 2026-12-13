@@ -8,6 +8,7 @@ members = [
     "crates/lineage",
     "crates/governance",
     "crates/cli",
+    "crates/pg-store",
 ]
 
 [workspace.package]

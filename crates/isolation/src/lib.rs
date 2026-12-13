@@ -98,7 +98,14 @@ impl MountPolicy {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod local;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub use local::cancellation_flag;
+pub use local::{cancellation_flag, pin_postgres_endpoint};
+
+/// Install in the dedicated persistence process after connecting its sole
+/// kernel-pinned Unix stream and before accepting any metadata or protocol bytes.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub fn seal_postgres_worker() -> Result<(), GuardError> {
+    linux::connected_only()
+}
 
 /// Capability token: discovery cannot construct a guard without installing
 /// the kernel filter. Keep it in the dedicated scanner process.
@@ -264,6 +271,98 @@ mod linux {
     const ALLOW: u32 = 0x7fff0000;
     const ERRNO_EPERM: u32 = 0x00050000 | libc::EPERM as u32;
 
+    pub(super) fn unix_only() -> Result<(), GuardError> {
+        // libseccomp scmp_arg_cmp. Restrict socket creation to AF_UNIX even
+        // during peer selection, before installing the connected-only policy.
+        #[repr(C)]
+        struct Comparison {
+            arg: u32,
+            op: u32,
+            datum_a: u64,
+            datum_b: u64,
+        }
+        let cmp = Comparison {
+            arg: 0,
+            op: 1,
+            datum_a: libc::AF_UNIX as u64,
+            datum_b: 0,
+        }; // SCMP_CMP_NE
+           // SAFETY: libseccomp copies a single initialized comparison.
+        let raw = unsafe { seccomp_init(ALLOW) };
+        if raw.is_null() {
+            return Err(GuardError::FilterUnavailable);
+        }
+        let ctx = Context(raw);
+        if unsafe {
+            seccomp_rule_add_array(
+                ctx.0,
+                ERRNO_EPERM,
+                libc::SYS_socket as i32,
+                1,
+                std::ptr::from_ref(&cmp).cast(),
+            )
+        } != 0
+        {
+            return Err(GuardError::FilterUnavailable);
+        }
+        activate(ctx)?;
+        filter(
+            ALLOW,
+            ERRNO_EPERM,
+            &[
+                "socketpair",
+                "bind",
+                "listen",
+                "accept",
+                "accept4",
+                "io_uring_setup",
+                "io_uring_enter",
+                "io_uring_register",
+                "pidfd_getfd",
+                "recvmsg",
+                "recvmmsg",
+            ],
+            &[],
+        )
+    }
+
+    pub(super) fn connected_only() -> Result<(), GuardError> {
+        // Only stdio, the pre-opened Unix stream and the single-threaded
+        // reactor survive startup. No open, connect, recvmsg, socket or exec.
+        filter(
+            ERRNO_EPERM,
+            ALLOW,
+            &[
+                "read",
+                "write",
+                "readv",
+                "writev",
+                "recvfrom",
+                "sendto",
+                "close",
+                "shutdown",
+                "epoll_wait",
+                "epoll_pwait",
+                "epoll_ctl",
+                "poll",
+                "ppoll",
+                "clock_gettime",
+                "brk",
+                "mmap",
+                "munmap",
+                "mremap",
+                "madvise",
+                "mprotect",
+                "futex",
+                "getrandom",
+                "rt_sigreturn",
+                "exit",
+                "exit_group",
+            ],
+            &[],
+        )
+    }
+
     pub(super) fn memory_only() -> Result<(), GuardError> {
         // No mmap of inherited files, open, read, write, ioctl or exec.
         filter(
@@ -371,6 +470,10 @@ mod linux {
                 }
             }
         }
+        activate(ctx)
+    }
+
+    fn activate(ctx: Context) -> Result<(), GuardError> {
         // SCMP_FLTATR_CTL_NNP=3, CTL_TSYNC=4. No partial/thread-only fallback.
         // SAFETY: documented attribute IDs, valid context.
         if unsafe { seccomp_attr_set(ctx.0, 3, 1) } != 0

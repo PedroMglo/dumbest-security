@@ -39,7 +39,7 @@ Only the filename supplies evidence. The expected result is a structured configu
 
 - `scan --summary` omits paths and filenames. Plain `scan` and `scan --plan` include reversible path bytes in hexadecimal. Treat stdout as sensitive. Plans only check lexical and mount policy.
 - Scan exit status 0 indicates complete metadata coverage within the requested scope. Status 2 indicates partial coverage, including skipped entries or cooperative cancellation. Status 1 indicates refusal or failure. A partial scan can be saved with its coverage flag.
-- SQLite is the only enabled persistent backend. Without `--save` the scanner writes no catalog. A saved graph contains opaque occurrence IDs, profile rules and run times. See [encrypted storage and backups](docs/catalog.md) and [validation limits](docs/validation.md). There is no runtime PostgreSQL client.
+- SQLite is the default catalog. Without `--save` the scanner writes no catalog. A saved graph contains opaque occurrence IDs, profile rules and run times. See [encrypted storage and backups](docs/catalog.md) and [validation limits](docs/validation.md). A separate [PostgreSQL process](docs/postgres.md) supports synthetic aggregate coverage over an explicitly selected local Unix socket.
 - Content hints run only in a sealed synthetic test process. No vault access, credential verification, remote APIs, telemetry, automatic updates, hosted CI or external AI.
 
 ## Design and verification

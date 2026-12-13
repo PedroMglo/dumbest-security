@@ -58,10 +58,10 @@ impl MountPolicy {
     }
 }
 
-impl OfflineGuard {
+impl MountPolicy {
     /// Resolve a normalized absolute scope. O_PATH never opens file data.
-    pub fn target(&self, path: &Path) -> io::Result<File> {
-        if !self.mounts.permits(path) || path == Path::new("/") {
+    fn target(&self, path: &Path) -> io::Result<File> {
+        if !self.permits(path) || path == Path::new("/") {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         // SAFETY: static valid path, O_PATH requires no mode argument.
@@ -77,20 +77,19 @@ impl OfflineGuard {
         // SAFETY: unique ownership transferred from open.
         let mut parent = unsafe { File::from_raw_fd(fd) };
         let mut prefix = std::path::PathBuf::from("/");
-        self.mounts.check_mount(&parent, &prefix)?;
+        self.check_mount(&parent, &prefix)?;
         for component in path.components() {
             if let Component::Normal(name) = component {
                 prefix.push(name);
-                parent =
-                    self.lookup(&parent, &prefix, self.mounts.allowed.contains_key(&prefix))?;
+                parent = self.lookup(&parent, &prefix, self.allowed.contains_key(&prefix))?;
             }
         }
         Ok(parent)
     }
 
     /// Descendants may never cross mounts, including same-device binds.
-    pub fn child(&self, parent: &File, path: &Path) -> io::Result<File> {
-        if !self.mounts.permits(path) {
+    fn child(&self, parent: &File, path: &Path) -> io::Result<File> {
+        if !self.permits(path) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         self.lookup(parent, path, false)
@@ -123,15 +122,15 @@ impl OfflineGuard {
         }
         // SAFETY: sole owner of the newly created file descriptor.
         let file = unsafe { File::from_raw_fd(fd as i32) };
-        self.mounts.check_mount(&file, path)?;
+        self.check_mount(&file, path)?;
         Ok(file)
     }
 }
 
-impl OfflineGuard {
+impl MountPolicy {
     /// SQLite reopens by name. Require a dedicated directory and a trusted
     /// chain all the way up to the mount root before allowing that operation.
-    pub fn private_directory(&self, path: &Path) -> io::Result<()> {
+    fn private_directory(&self, path: &Path) -> io::Result<()> {
         use std::os::unix::fs::MetadataExt;
         // SAFETY: geteuid has no arguments or side effects.
         let uid = unsafe { libc::geteuid() };
@@ -168,7 +167,18 @@ impl OfflineGuard {
         }
         Ok(())
     }
+}
 
+impl OfflineGuard {
+    pub fn target(&self, path: &Path) -> io::Result<File> {
+        self.mounts.target(path)
+    }
+    pub fn child(&self, parent: &File, path: &Path) -> io::Result<File> {
+        self.mounts.child(parent, path)
+    }
+    pub fn private_directory(&self, path: &Path) -> io::Result<()> {
+        self.mounts.private_directory(path)
+    }
     pub fn private_file(&self, path: &Path) -> io::Result<()> {
         use std::os::unix::fs::MetadataExt;
         let m = self.target(path)?.metadata()?;
@@ -213,4 +223,32 @@ impl OfflineGuard {
         }
         Ok(input)
     }
+}
+
+/// Metadata-only preflight for the standalone Unix-socket storage executable.
+/// This never constructs an OfflineGuard and cannot authorize discovery.
+pub fn pin_postgres_endpoint(dir: &Path, port: u16) -> Result<File, GuardError> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let policy = MountPolicy::current()?;
+    super::linux::check_startup(&policy)?;
+    super::linux::unix_only()?;
+    if port == 0 || unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        return Err(GuardError::FilterUnavailable);
+    }
+    policy
+        .private_directory(dir)
+        .map_err(|_| GuardError::MountPolicy)?;
+    let parent = policy.target(dir).map_err(|_| GuardError::MountPolicy)?;
+    let socket = policy
+        .child(&parent, &dir.join(format!(".s.PGSQL.{port}")))
+        .map_err(|_| GuardError::MountPolicy)?;
+    let m = socket.metadata().map_err(|_| GuardError::MountPolicy)?;
+    if !m.file_type().is_socket()
+        || m.nlink() != 1
+        || m.uid() != unsafe { libc::geteuid() }
+        || m.mode() & 0o077 != 0
+    {
+        return Err(GuardError::MountPolicy);
+    }
+    Ok(socket)
 }
