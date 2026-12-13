@@ -13,7 +13,7 @@ Source adapters -> scoped scan planner -> detector/metadata adapter -> sanitizat
 | Project | License (upstream declaration; verify pinned release) | Reuse decision |
 | --- | --- | --- |
 | [Gitleaks](https://github.com/gitleaks/gitleaks) | MIT | Benchmark offline directory/Git scanning; project says feature-complete, security fixes only. External adapter, not core. |
-| [Betterleaks](https://github.com/betterleaks/betterleaks) | Verify pinned license | Evaluate as Gitleaks successor; disable verification and network access. |
+| [Betterleaks](https://github.com/betterleaks/betterleaks) | [MIT](https://github.com/betterleaks/betterleaks/blob/main/LICENSE) | Priority candidate alongside Gitleaks; pin a reviewed release, disable validation, analysis, revocation and network access. v1/v2 contracts differ. |
 | [TruffleHog](https://github.com/trufflesecurity/trufflehog) | AGPL-3.0 | Compare detector coverage; optional isolated executable only after license review. No live verification. |
 | [CBOMkit-theia](https://github.com/cbomkit/cbomkit-theia) | Apache-2.0 | Evaluate directory/container cryptographic inventory and CBOM ingestion; isolate config writes and sanitize all output. |
 | [CBOMkit](https://github.com/cbomkit/cbomkit) | Apache-2.0 | Evaluate source crypto dependency extraction and interoperability. |
@@ -22,7 +22,9 @@ Source adapters -> scoped scan planner -> detector/metadata adapter -> sanitizat
 | [GitGuardian NHI](https://docs.gitguardian.com/nhi-governance/discover-your-nhis) | Commercial reference | Compare graph UX and governance semantics, not an embedded component. |
 | [W3C PROV](https://www.w3.org/TR/prov-dm/) / [CycloneDX CBOM](https://cyclonedx.org/capabilities/cbom/) | Standards | Map provenance and crypto inventory; extend for evidence, occurrences, observations and time. |
 
-A process boundary alone does not establish license compatibility or security isolation. Pin versions, inspect transitive dependencies and redistribution conditions before adoption. External engines are evaluated with synthetic data and a denied network; never persist raw detector JSON or logs. No detector installed by this commit.
+Storage comparison: [SQLite recursive CTEs](https://www.sqlite.org/lang_with.html) support graph traversal without a separate service. [Neo4j/Cypher](https://neo4j.com/docs/getting-started/cypher/) provides native graph patterns and is a future benchmark candidate, but requires another runtime and edition/license review. PostgreSQL is the optional multi-host relational backend; no graph vendor dependency in the MVP. Evaluate representative cyclic impact queries, temporal filters, indexing and concurrency before changing this decision.
+
+A process boundary alone does not establish license compatibility or security isolation. Pin versions, inspect transitive dependencies and redistribution conditions before adoption. External engines are evaluated with synthetic data and a denied network; never persist raw detector JSON or logs. No detector installed by this commit. Betterleaks upstream documents optional active verification, account analysis and revocation: these capabilities must never be enabled by discovery adapters. Do not rely on defaults alone; sanitize environment, restrict rule/config selection, and deny egress at the worker boundary. Evaluate its published performance claims independently on our synthetic corpus.
 
 ## ADR-001: language
 
