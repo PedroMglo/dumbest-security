@@ -27,7 +27,7 @@ fn main() -> std::process::ExitCode {
   verify ABS_DIR KEY_DIR DOMAIN
   copy ABS_DIR KEY_DIR DOMAIN NEW_DIR NEW_KEY_DIR
   scan [--plan | --summary] [--save ABS_DIR KEY_DIR DOMAIN RUN] [--no-recursive]
-       [--max-entries N] [--max-depth N] [--max-seconds S] [--] TARGET...
+       [--progress] [--max-bytes N] [--max-entries N] [--max-depth N] [--max-seconds S] [--] TARGET...
   catalog ABS_DIR KEY_DIR DOMAIN RUN [AFTER_ID]
   find ABS_DIR KEY_DIR DOMAIN RUN PREFIX [AFTER_ID]
   plan ABS_DIR KEY_DIR DOMAIN RUN NODE remove-file|rotate|replace-certificate|revoke-certificate
@@ -106,6 +106,7 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
     if cmd != "scan" {
         return error("invalid_command");
     }
+    let mut progress = false;
     let mut summary = false;
     let mut save = None;
     let mut plan = false;
@@ -126,6 +127,11 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
                     return error("invalid_catalog_request");
                 }
             }
+            Some("--progress") => progress = true,
+            Some("--max-bytes") => match args.next().and_then(|x| x.to_str()?.parse().ok()) {
+                Some(n) => limits.logical_bytes = n,
+                None => return error("invalid_limits"),
+            },
             Some("--summary") => summary = true,
             Some("--plan") => plan = true,
             Some("--no-recursive") => recursive = false,
@@ -152,7 +158,7 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
             _ => targets.push(PathBuf::from(arg)),
         }
     }
-    if (plan && (save.is_some() || summary))
+    if (plan && (save.is_some() || summary || progress))
         || targets.is_empty()
         || !limits.valid()
         || targets.len() > 1024
@@ -188,7 +194,7 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         println!(
             "{}",
             serde_json::json!({"mode":"plan","recursive":recursive,
-            "max_entries":limits.entries,"max_depth":limits.depth,
+            "max_bytes":limits.logical_bytes,"max_entries":limits.entries,"max_depth":limits.depth,
             "max_seconds":limits.time.as_secs_f64(),"targets":records})
         );
         return std::process::ExitCode::SUCCESS;
@@ -197,7 +203,24 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         return error("cancellation_unavailable");
     };
     let start = catalog::now();
-    match ds_discovery::scan(&guard, &targets, recursive, limits, cancel) {
+    let mut report_progress = |p: ds_discovery::Progress| {
+        if progress {
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "{}",
+                serde_json::json!({"progress":p})
+            );
+        }
+    };
+    match ds_discovery::scan_with_progress(
+        &guard,
+        &targets,
+        recursive,
+        limits,
+        cancel,
+        &mut report_progress,
+    ) {
         Ok(report) => {
             if !report.structurally_valid() {
                 return error("invalid_report");

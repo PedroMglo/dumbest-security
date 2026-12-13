@@ -16,6 +16,8 @@ pub fn classify(name: &str) -> Option<CandidateKind> {
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub entries: u64,
+    /// Sum of logical lengths of regular-file visits. No target data is read.
+    pub logical_bytes: u64,
     pub depth: usize,
     pub time: Duration,
 }
@@ -23,6 +25,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             entries: 10_000,
+            logical_bytes: u64::MAX,
             depth: 32,
             time: Duration::from_secs(30),
         }
@@ -31,10 +34,19 @@ impl Default for Limits {
 impl Limits {
     pub fn valid(self) -> bool {
         (1..=1_000_000).contains(&self.entries)
+            && self.logical_bytes > 0
             && self.depth <= 64
             && !self.time.is_zero()
             && self.time <= Duration::from_secs(3600)
     }
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Progress {
+    pub visited: u64,
+    pub logical_bytes: u64,
+    pub candidates: usize,
+    pub finished: bool,
 }
 
 pub fn normalize(path: &Path, cwd: &Path) -> Option<PathBuf> {
@@ -90,8 +102,18 @@ mod linux {
         seen_candidates: HashSet<PathBuf>,
         stopped: bool,
         path_bytes: usize,
+        logical_bytes: u64,
+        progress: &'a mut dyn FnMut(Progress),
     }
     impl Walker<'_> {
+        fn notify(&mut self, finished: bool) {
+            (self.progress)(Progress {
+                visited: self.report.visited,
+                logical_bytes: self.logical_bytes,
+                candidates: self.report.candidates.len(),
+                finished,
+            });
+        }
         fn permitted(&mut self, path: &Path) -> bool {
             if denied(path) {
                 self.report.skip(SkipReason::DeniedPath);
@@ -106,6 +128,9 @@ mod linux {
         fn take(&mut self) -> bool {
             if self.stopped {
                 return false;
+            }
+            if self.report.visited % 256 == 0 {
+                self.notify(false);
             }
             let reason = if self.cancel.load(Ordering::Relaxed) {
                 Some(SkipReason::Cancelled)
@@ -157,6 +182,14 @@ mod linux {
             }
             if meta.is_file() {
                 self.report.regular_file_visits += 1;
+                // Count every visit, including unknown names and repeated
+                // hard links. The boundary file receives no routing evidence.
+                if meta.len() > self.limits.logical_bytes - self.logical_bytes {
+                    self.report.skip(SkipReason::BudgetExhausted);
+                    self.stopped = true;
+                    return;
+                }
+                self.logical_bytes += meta.len();
                 if let Some(profile) = profiles::classify_path(path) {
                     if !self.seen_candidates.contains(path) {
                         let len = path.as_os_str().as_bytes().len();
@@ -224,6 +257,16 @@ mod linux {
         limits: Limits,
         cancel: &AtomicBool,
     ) -> Result<ScanReport, &'static str> {
+        scan_with_progress(guard, targets, recursive, limits, cancel, &mut |_| {})
+    }
+    pub fn scan_with_progress(
+        guard: &OfflineGuard,
+        targets: &[PathBuf],
+        recursive: bool,
+        limits: Limits,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<ScanReport, &'static str> {
         if targets.is_empty() || targets.len() > 1024 || !limits.valid() {
             return Err("invalid_scan_request");
         }
@@ -238,6 +281,8 @@ mod linux {
             seen_candidates: HashSet::new(),
             stopped: false,
             path_bytes: 0,
+            logical_bytes: 0,
+            progress,
         };
         let mut paths = Vec::new();
         for t in targets {
@@ -257,11 +302,12 @@ mod linux {
         }
         walker.report.profile_registry_version = profiles::REGISTRY_VERSION;
         walker.report.normalize();
+        walker.notify(true);
         Ok(walker.report)
     }
 }
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub use linux::scan;
+pub use linux::{scan, scan_with_progress};
 
 #[cfg(test)]
 mod tests {

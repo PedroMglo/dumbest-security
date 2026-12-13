@@ -644,3 +644,36 @@ fn cli_search_scopes_evidence_and_plans_stay_read_only() {
         assert_eq!(cli(&args).status.code(), Some(1));
     }
 }
+
+#[test]
+fn logical_quota_counts_unknown_visits_and_progress_is_redacted() {
+    let f = Fixture::new();
+    let a = f.0.join("a-canary.unknown");
+    let b = f.0.join("b-canary.env");
+    fs::write(&a, b"1234").unwrap();
+    fs::hard_link(&a, &b).unwrap();
+    let targets = [a.as_path(), b.as_path()];
+    let r = report(&["--max-bytes", "7"], &targets);
+    assert_eq!(r.regular_file_visits, 2);
+    assert_eq!(r.unmatched_regular_file_visits, 1);
+    assert_eq!(r.skipped[&SkipReason::BudgetExhausted], 1);
+    assert!(r.candidates.is_empty());
+    let out = run(&["--summary", "--max-bytes", "8", "--progress"], &targets);
+    assert!(out.status.success());
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert!(!text.contains("canary") && !text.contains("1234"));
+    let events: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events[0]["progress"]["visited"], 0);
+    assert_eq!(
+        events.last().unwrap()["progress"],
+        serde_json::json!({"visited":2,"candidates":1,"logical_bytes":8,"finished":true})
+    );
+    assert_eq!(run(&["--max-bytes", "0"], &targets).status.code(), Some(1));
+    assert_eq!(
+        run(&["--plan", "--progress"], &targets).status.code(),
+        Some(1)
+    );
+}
