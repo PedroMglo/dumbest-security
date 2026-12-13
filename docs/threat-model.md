@@ -1,12 +1,12 @@
 # Threat model and security baseline
 
-Status: initial design, not an audited implementation. Applies to a public repository and locally executed software.
+Status: initial design, not an audited implementation. [Mandatory offline policy](offline-policy.md) supersedes network-capable designs. Applies to a public repository and locally executed software.
 
 ## Trust boundaries and data flow
 
-User selects authorized paths or providers -> read-only collector -> local metadata observation -> validation/redaction -> local catalog -> explicitly authorized queries/exports. File contents, unlocked vault entries and provider credentials (when supported) stay inside an isolated source adapter. Future collectors must never forward raw secret values, private keys or source excerpts. A separate correlation key, if introduced, must be scoped and protected independently. Equality fingerprints and catalog metadata are also sensitive.
+User selects authorized local paths or offline provider snapshots -> read-only collector -> local metadata observation -> validation/redaction -> local catalog -> local queries; no automatic exports. File contents, unlocked vault entries and provider credentials (when supported) stay inside an isolated source adapter. Future collectors must never forward raw secret values, private keys or source excerpts. All processing remains local; no network calls, telemetry or remote providers. A separate correlation key, if introduced, must be scoped and protected independently. Equality fingerprints and catalog metadata are also sensitive.
 
-Personal and work domains require separately configured authorization, storage and correlation keys; no cross-domain queries by default. No root scan or vault unlock as an implicit action. Network verification, clipboard/process-memory capture, automatic rotations and deletion are outside the initial scope.
+Personal and work domains require separately configured authorization, storage and correlation keys; no cross-domain queries by default. No root scan or vault unlock as an implicit action. Any network communication (including local socket endpoints), clipboard/process-memory capture, automatic rotations and deletion are outside the initial scope.
 
 | Threat | Control / gate | Residual risk |
 | --- | --- | --- |
@@ -19,15 +19,15 @@ Personal and work domains require separately configured authorization, storage a
 | False lineage / stale inventory | Evidence and confidence, separate observation time, incomplete coverage, no automatic destructive actions | Unknown usage cannot be ruled out |
 | Denial of service | Budgets, cancellation, bounded reports; later isolation and hard wall-clock limits | Blocking filesystem calls may exceed cooperative deadline |
 
-The initial scanner performs no content access and has no network client; this is not a formal OS sandbox. A process compromised under the same OS identity is outside its guarantees. The current CLI outputs metadata to local stdout; do not redirect into a public report or CI artifact.
+The initial scanner performs no content access. A mandatory Linux seccomp guard blocks socket calls and selected alternate paths before scan or plan. It rejects inherited sockets, unsupported hosts and unavailable enforcement; mount-type checks reject known remote/unknown paths. This is defense in depth, not a complete OS sandbox or a proof that a local filesystem has no remote backing. A process compromised under the same OS identity is outside its guarantees. The current CLI outputs metadata to local stdout; do not redirect into a public report or CI artifact.
 
 ## Release/security gates
 
 - Synthetic-only fixtures, unit and adversarial regression tests; check no canary secret escapes output or exception diagnostics.
-- CI permissions contents:read; avoid pull_request_target; no production credentials in CI; pin third-party actions to reviewed immutable SHAs.
+- Local tests only; hosted GitHub Actions workflow removed. Pre-provision verified dependencies offline; no download or automatic update in tests.
 - Add offline secret scanning and dependency/SBOM review, with pinned versions, once engines are selected. No credential validation calls.
 - Sign release artifacts and provenance, verify reproducible builds and maintain a revocation/rollback procedure before distribution.
 - Security review for every connector, runtime observer, correlation primitive and export path.
 - Follow [OWASP Secrets Management](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) and [OpenSSF Scorecard](https://github.com/ossf/scorecard).
 
-CI execution, dependency scanning, signed release pipeline and stronger sandbox are pending. Do not claim production readiness until independently tested.
+Full local dependency/secret scanning, signed offline release pipeline, storage confinement, adversarial egress tests and stronger sandbox are pending. Do not claim production readiness until independently tested.

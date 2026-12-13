@@ -1,18 +1,19 @@
 # dumbest-security
 
-Local-first security asset discovery, catalog and evidence-based lineage. Independent of other projects.
+**Offline-only, local-only** security asset discovery, catalog and evidence-based lineage. No cloud, telemetry, network calls or automatic uploads. See [mandatory offline policy](docs/offline-policy.md). Independent of other projects.
 
-**Development preview:** the initial implementation is an offline, metadata-only inventory of explicitly authorized files/directories on POSIX systems (Linux first). It classifies candidate asset files by name, not by contents. It does NOT detect actual passwords, unlock vaults, resolve dependencies, or modify files yet. Do not rely on it as a security audit.
+**Development preview:** the initial implementation is an offline, metadata-only inventory of explicitly authorized files/directories on Linux (mandatory kernel-level network guard). It classifies candidate asset files by name, not by contents. It does NOT detect actual passwords, unlock vaults, resolve dependencies, or modify files yet. Do not rely on it as a security audit.
 
 ## Try the reference CLI
 
-Requires Python 3.11+ with POSIX descriptor-relative filesystem APIs; no runtime dependencies.
+Requires locally pre-provisioned Python 3.11+ and compatible libseccomp.so.2 on Linux. No online installation or runtime network access. Start from a trusted local checkout; the scanner refuses to run without the offline guard.
 
 ```sh
-python3 -m dumbest_security scan --plan ./example
-python3 -m dumbest_security scan ./example
-python3 -m dumbest_security scan --no-recursive ./example ./example/config.env
-python3 -m unittest discover -s tests -v
+python3 -E -S -B -m dumbest_security scan --plan ./example
+python3 -E -S -B -m dumbest_security scan ./example
+python3 -E -S -B -m dumbest_security scan --no-recursive ./example ./example/config.env
+python3 -E -S -B -m unittest discover -s tests -p test_offline.py -v
+python3 -E -S -B -m unittest discover -s tests -p test_scanner.py -v
 ```
 
 Paths must be explicitly provided. The default limits are 10,000 entries, 32 directory levels and 30 seconds; skipped paths and budget exhaustion are reported. This is not a full-system scan. Reports contain paths that may be sensitive; keep them local. No input file contents are opened or read.
@@ -25,6 +26,6 @@ Paths must be explicitly provided. The default limits are 10,000 entries, 32 dir
 - [Contract semantics and migration](docs/contract.md)
 - [Roadmap](https://github.com/PedroMglo/dumbest-security/issues)
 
-Read-only by default. Local scanners do not verify credentials against remote services. Secret values never belong in the catalog or diagnostics. Metadata and filenames may themselves be sensitive. All tests must use synthetic fixtures.
+Read-only by default. Network communication is forbidden, not a configurable feature. Remote/unknown mounts are excluded. No hosted CI or dependency download during execution or tests. Use a local unsynchronized workspace and trusted local output. Secret values never belong in the catalog or diagnostics. Metadata and filenames may themselves be sensitive. All tests must use synthetic fixtures.
 
 The reference Python implementation is deliberately replaceable; the production language decision remains open pending benchmarks. License selection pending dependency review and owner confirmation.

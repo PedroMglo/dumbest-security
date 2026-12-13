@@ -8,6 +8,8 @@ import stat
 import time
 from dataclasses import dataclass, field
 
+from .offline import MountPolicy, OfflineUnavailable, enable_offline
+
 DENIED = ("/proc", "/sys", "/dev")
 RULES = {
     ".kdbx": "password_vault_candidate",
@@ -120,11 +122,14 @@ def _parent(path: str, flags: int) -> tuple[int, str]:
 
 def _visit(parent: int, name: str, path: str, root_dev: int | None,
            depth: int, recursive: bool, limits: Limits, budget: Budget,
-           report: Report, flags: int) -> None:
+           report: Report, flags: int, mounts: MountPolicy) -> None:
     if not budget.take():
         return
     if denied(path):
         report.skip("denied_path")
+        return
+    if not mounts.permits(path):
+        report.skip("nonlocal_or_unknown_mount")
         return
     try:
         info = os.stat(name, dir_fd=parent, follow_symlinks=False)
@@ -162,7 +167,7 @@ def _visit(parent: int, name: str, path: str, root_dev: int | None,
                         break
                     _visit(fd, child.name, os.path.join(path, child.name),
                            actual.st_dev if root_dev is None else root_dev,
-                           depth + 1, recursive, limits, budget, report, flags)
+                           depth + 1, recursive, limits, budget, report, flags, mounts)
         finally:
             os.close(fd)
     except OSError:
@@ -173,6 +178,8 @@ def _visit(parent: int, name: str, path: str, root_dev: int | None,
 def scan(targets: list[str], *, recursive: bool = True, limits: Limits = Limits()) -> Report:
     if not targets:
         raise ValueError("explicit targets required")
+    enable_offline()
+    mounts = MountPolicy.current()
     flags = _flags()
     report = Report()
     budget = Budget(report, limits)
@@ -184,13 +191,16 @@ def scan(targets: list[str], *, recursive: bool = True, limits: Limits = Limits(
             if denied(path):
                 report.skip("denied_path")
                 continue
+            if not mounts.permits(path):
+                report.skip("nonlocal_or_unknown_mount")
+                continue
             try:
                 fd, name = _parent(path, flags)
             except OSError:
                 report.skip("inaccessible_or_symlink_ancestor")
                 continue
             try:
-                _visit(fd, name, path, None, 0, recursive, limits, budget, report, flags)
+                _visit(fd, name, path, None, 0, recursive, limits, budget, report, flags, mounts)
             finally:
                 os.close(fd)
     except KeyboardInterrupt:
@@ -210,16 +220,21 @@ def main(argv: list[str] | None = None) -> int:
     cmd.add_argument("--max-seconds", type=float, default=30)
     args = parser.parse_args(argv)
     try:
+        enable_offline()
+        mounts = MountPolicy.current()
         limits = Limits(args.max_entries, args.max_depth, args.max_seconds)
         if args.plan:
             paths = sorted(set(os.path.abspath(os.path.expanduser(p)) for p in args.targets))
             print(json.dumps({"mode": "plan", "targets": [
-                {"path": p, "allowed_by_path_policy": not denied(p)} for p in paths],
+                {"path": p, "allowed_by_path_policy": not denied(p) and mounts.permits(p)} for p in paths],
                 "recursive": not args.no_recursive, "limits": vars(limits)}, indent=2))
             return 0
         report = scan(args.targets, recursive=not args.no_recursive, limits=limits)
         print(json.dumps(report.as_dict(), indent=2))
         return 0 if report.complete else 2
+    except OfflineUnavailable:
+        print(json.dumps({"error": "offline_guard_unavailable"}))
+        return 1
     except (ValueError, RuntimeError):
         print(json.dumps({"error": "invalid_limits_or_unsupported_platform"}))
         return 1

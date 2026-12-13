@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,7 +8,7 @@ import unittest
 from dumbest_security.scanner import Limits, classify, scan
 
 
-@unittest.skipUnless(os.name == "posix", "POSIX reference traversal")
+@unittest.skipUnless(sys.platform == "linux", "Linux offline enforcement required")
 class ScanTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
