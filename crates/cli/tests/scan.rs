@@ -22,6 +22,16 @@ impl Fixture {
         Self(path)
     }
 }
+impl Fixture {
+    fn keys(&self) -> PathBuf {
+        use std::os::unix::fs::DirBuilderExt;
+        let keys = self.0.join("keys");
+        fs::DirBuilder::new().mode(0o700).create(&keys).unwrap();
+        let output = cli(&["init-key", keys.to_str().unwrap()]);
+        assert!(output.status.success() && output.stdout.is_empty() && output.stderr.is_empty());
+        keys
+    }
+}
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -234,13 +244,15 @@ fn query(args: &[&str]) -> serde_json::Value {
 fn offline_scan_reopen_query_review_and_domain_boundary() {
     use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
+    let k = f.keys();
+    let keys = k.to_str().unwrap();
     let dir = f.0.join("db");
     fs::create_dir(&dir).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     let path = dir.to_str().unwrap();
     let file = f.0.join("synthetic-canary.env");
     fs::write(&file, b"SYNTHETIC-CONTENT-CANARY").unwrap();
-    let save = ["--save", path, "domain.test", "first"];
+    let save = ["--save", path, keys, "domain.test", "first"];
     let result = run(&save, &[&file]);
     assert!(
         result.status.success(),
@@ -253,26 +265,30 @@ fn offline_scan_reopen_query_review_and_domain_boundary() {
         0o600
     );
     let bytes = fs::read(&db).unwrap();
-    assert!(bytes.starts_with(b"SQLite format 3"));
+    assert!(!bytes.starts_with(b"SQLite format 3"));
     for token in [
+        "profile.v1.dotenv",
+        "domain.test",
+        "graph_snapshots",
         "synthetic-canary",
         "SYNTHETIC-CONTENT-CANARY",
         &ds_domain::path_hex(file.as_os_str().as_encoded_bytes()),
     ] {
         assert!(!bytes.windows(token.len()).any(|x| x == token.as_bytes()));
     }
-    let catalog = query(&["catalog", path, "domain.test", "first"]);
+    let catalog = query(&["catalog", path, keys, "domain.test", "first"]);
     assert_eq!(
         catalog["result"]["observations"][0]["rule_id"],
         "profile.v1.dotenv"
     );
-    let lineage = query(&["lineage", path, "domain.test", "first", "occ.00000"]);
+    let lineage = query(&["lineage", path, keys, "domain.test", "first", "occ.00000"]);
     assert_eq!(lineage["result"]["reached"][0]["id"], "source.scan");
-    let impact = query(&["impact", path, "domain.test", "first", "source.scan"]);
+    let impact = query(&["impact", path, keys, "domain.test", "first", "source.scan"]);
     assert_eq!(impact["result"]["reached"][0]["id"], "occ.00000");
     let review = query(&[
         "review",
         path,
+        keys,
         "domain.test",
         "first",
         "2026-01-01T00:00:00Z",
@@ -281,18 +297,21 @@ fn offline_scan_reopen_query_review_and_domain_boundary() {
         review["result"]["findings"][0]["rule"],
         "occurrence_without_version"
     );
-    let wrong = cli(&["catalog", path, "domain.other", "first"]);
+    let wrong = cli(&["catalog", path, keys, "domain.other", "first"]);
     assert_eq!(wrong.status.code(), Some(1));
     assert!(wrong.stdout.is_empty());
     assert_eq!(run(&save, &[&f.0.join("missing")]).status.code(), Some(1));
-    assert_eq!(query(&["catalog", path, "domain.test", "first"]), catalog);
+    assert_eq!(
+        query(&["catalog", path, keys, "domain.test", "first"]),
+        catalog
+    );
     let partial = run(
-        &["--save", path, "domain.test", "second"],
+        &["--save", path, keys, "domain.test", "second"],
         &[&file, &f.0.join("missing")],
     );
     assert_eq!(partial.status.code(), Some(2));
     assert_eq!(
-        query(&["catalog", path, "domain.test", "second"])["result"]["page"]
+        query(&["catalog", path, keys, "domain.test", "second"])["result"]["page"]
             ["incomplete_source_coverage"],
         true
     );
@@ -302,6 +321,8 @@ fn offline_scan_reopen_query_review_and_domain_boundary() {
 fn rejects_insecure_storage_and_never_falls_back() {
     use std::os::unix::fs::{symlink, PermissionsExt};
     let f = Fixture::new();
+    let k = f.keys();
+    let keys = k.to_str().unwrap();
     let dir = f.0.join("db");
     fs::create_dir(&dir).unwrap();
     let file = f.0.join("sample.env");
@@ -309,7 +330,7 @@ fn rejects_insecure_storage_and_never_falls_back() {
     let db = dir.join("catalog.sqlite");
     let reject = |p: &Path| {
         let result = run(
-            &["--save", p.to_str().unwrap(), "domain.test", "first"],
+            &["--save", p.to_str().unwrap(), keys, "domain.test", "first"],
             &[&file],
         );
         assert_eq!(result.status.code(), Some(1));
@@ -350,12 +371,14 @@ fn demo_distinguishes_inferred_consumers_and_reuse() {
 fn rejects_ambiguous_recovery_state_and_corrupt_database() {
     use std::os::unix::fs::DirBuilderExt;
     let f = Fixture::new();
+    let k = f.keys();
+    let keys = k.to_str().unwrap();
     let dir = f.0.join("db");
     fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
     let path = dir.to_str().unwrap();
     let db = dir.join("catalog.sqlite");
     let refused = || {
-        let r = cli(&["catalog", path, "domain.test", "first"]);
+        let r = cli(&["catalog", path, keys, "domain.test", "first"]);
         assert_eq!(r.status.code(), Some(1));
         assert!(r.stdout.is_empty());
     };
@@ -363,9 +386,11 @@ fn rejects_ambiguous_recovery_state_and_corrupt_database() {
     assert!(!db.exists());
     let file = f.0.join("a.env");
     fs::write(&file, b"synthetic").unwrap();
-    assert!(run(&["--save", path, "domain.test", "first"], &[&file])
-        .status
-        .success());
+    assert!(
+        run(&["--save", path, keys, "domain.test", "first"], &[&file])
+            .status
+            .success()
+    );
     let journal = dir.join("catalog.sqlite-journal");
     fs::write(&journal, b"synthetic").unwrap();
     refused();
@@ -409,4 +434,108 @@ fn historical_lineage_uses_only_visible_assertions() {
             .code(),
         Some(1)
     );
+}
+
+#[test]
+fn encrypted_copy_restore_refuses_wrong_keys_corruption_and_overwrite() {
+    use std::os::unix::fs::DirBuilderExt;
+    let f = Fixture::new();
+    let other = Fixture::new();
+    let key = f.keys();
+    let newkey = other.keys();
+    let key = key.to_str().unwrap();
+    let newkey = newkey.to_str().unwrap();
+    let dirs = ["db", "backup", "restored"].map(|s| {
+        let p = f.0.join(s);
+        fs::DirBuilder::new().mode(0o700).create(&p).unwrap();
+        p
+    });
+    let [db, backup, restored] = dirs.each_ref().map(|p| p.to_str().unwrap());
+    assert!(!cli(&["init-key", key]).status.success());
+    let file = f.0.join("config.json");
+    fs::write(&file, b"synthetic").unwrap();
+    assert!(run(&["--save", db, key, "lab", "r1"], &[&file])
+        .status
+        .success());
+    let original = query(&["catalog", db, key, "lab", "r1"]);
+    assert_eq!(query(&["verify", db, key, "lab"])["verified"], true);
+    let refused = |args: &[&str]| {
+        let r = cli(args);
+        assert_eq!(r.status.code(), Some(1));
+        assert!(r.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8_lossy(&r.stderr).trim(),
+            r#"{"error":"query_failed"}"#
+        );
+    };
+    refused(&["verify", db, newkey, "lab"]);
+    assert_eq!(
+        query(&["copy", db, key, "lab", backup, newkey])["verified"],
+        true
+    );
+    refused(&["copy", db, key, "lab", backup, newkey]);
+    refused(&["verify", backup, key, "lab"]);
+    assert_eq!(
+        query(&["copy", backup, newkey, "lab", restored, key])["verified"],
+        true
+    );
+    assert_eq!(query(&["catalog", restored, key, "lab", "r1"]), original);
+    let path = dirs[0].join("catalog.sqlite");
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[100] ^= 1;
+    fs::write(path, bytes).unwrap();
+    refused(&["verify", db, key, "lab"]);
+    assert_eq!(query(&["catalog", backup, newkey, "lab", "r1"]), original);
+}
+
+#[test]
+fn history_matches_scoped_locations_across_reordering_and_preserves_partial_coverage() {
+    use std::os::unix::fs::DirBuilderExt;
+    let f = Fixture::new();
+    let k = f.keys();
+    let keys = k.to_str().unwrap();
+    let db = f.0.join("db");
+    let root = f.0.join("scope");
+    for d in [&db, &root] {
+        fs::DirBuilder::new().mode(0o700).create(d).unwrap();
+    }
+    let db = db.to_str().unwrap();
+    let save =
+        |name: &str, paths: &[&Path]| run(&["--summary", "--save", db, keys, "lab", name], paths);
+    let b = root.join("b.env");
+    fs::write(&b, b"synthetic").unwrap();
+    fs::write(root.join("c.pem"), b"synthetic").unwrap();
+    let first = save("a", &[&root]);
+    assert!(first.status.success());
+    assert_eq!(
+        query(&["coverage", db, keys, "lab", "a"]),
+        serde_json::from_slice::<serde_json::Value>(&first.stdout).unwrap()
+    );
+    fs::write(&b, b"longer synthetic").unwrap();
+    fs::remove_file(root.join("c.pem")).unwrap();
+    fs::write(root.join("a.env"), b"synthetic").unwrap();
+    assert!(save("b", &[&root, &root]).status.success());
+    let diff = query(&["diff", db, keys, "lab", "a", "b"]);
+    assert_eq!(
+        diff["comparison"],
+        serde_json::json!({"both_complete":true,"shared_locations":1,"changed_size_or_profile":1,"only_in_first":1,"only_in_second":1,"absence_is_not_proof":true})
+    );
+    std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
+    assert_eq!(save("partial", &[&root]).status.code(), Some(2));
+    assert_eq!(
+        query(&["diff", db, keys, "lab", "b", "partial"])["comparison"]["both_complete"],
+        false
+    );
+    assert!(save("other", &[&b]).status.success());
+    assert_eq!(
+        cli(&["diff", db, keys, "lab", "a", "other"]).status.code(),
+        Some(1)
+    );
+    let page = query(&["history", db, keys, "lab", "2"]);
+    assert_eq!(page["runs"][0]["run"], "partial");
+    assert_eq!(page["runs"][0]["summary"]["skipped"]["symlink"], 1);
+    assert_eq!(page["runs"].as_array().unwrap().len(), 2);
+    assert!(!page.to_string().contains("location_tag"));
+    assert!(!page.to_string().contains("b.env"));
+    assert_eq!(query(&["verify", db, keys, "lab"])["verified"], true);
 }

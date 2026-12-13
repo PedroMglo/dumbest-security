@@ -9,7 +9,12 @@ publish.workspace = true
 ds-domain.workspace = true
 ds-isolation.workspace = true
 rusqlite.workspace = true
+zeroize = "1.8"
+getrandom = "0.4"
+hmac = "0.12"
+sha2 = "0.10"
 serde_json.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

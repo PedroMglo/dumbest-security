@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! First-party typed, sanitized candidate inventory; no secret values.
+pub mod coverage;
 pub mod graph;
 
 use serde::{Deserialize, Serialize};

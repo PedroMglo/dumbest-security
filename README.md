@@ -23,19 +23,23 @@ The embedded graph records an inferred consumer of a rotated version and reuse a
 The example uses the repository's synthetic JSON fixture as a file, with an empty private catalog under the local build directory. Use a fresh directory per domain on an encrypted, nonsynchronized volume. Keep it outside the scan scope.
 
 ```sh
+key_dir="$(mktemp -d "$PWD/target/keys.XXXXXXXX")"
+target/debug/dumbest-security init-key "$key_dir"
 catalog_dir="$(mktemp -d "$PWD/target/catalog.XXXXXXXX")"
-target/debug/dumbest-security scan --summary --save "$catalog_dir" domain.lab run1 fixtures/graph-v1.json
-target/debug/dumbest-security catalog "$catalog_dir" domain.lab run1
-target/debug/dumbest-security lineage "$catalog_dir" domain.lab run1 occ.00000
-target/debug/dumbest-security impact "$catalog_dir" domain.lab run1 source.scan
-target/debug/dumbest-security review "$catalog_dir" domain.lab run1 2026-12-13T23:59:59Z
+target/debug/dumbest-security scan --summary --save "$catalog_dir" "$key_dir" domain.lab run1 fixtures/graph-v1.json
+target/debug/dumbest-security catalog "$catalog_dir" "$key_dir" domain.lab run1
+target/debug/dumbest-security lineage "$catalog_dir" "$key_dir" domain.lab run1 occ.00000
+target/debug/dumbest-security impact "$catalog_dir" "$key_dir" domain.lab run1 source.scan
+target/debug/dumbest-security review "$catalog_dir" "$key_dir" domain.lab run1 2026-12-13T23:59:59Z
+target/debug/dumbest-security history "$catalog_dir" "$key_dir" domain.lab
+target/debug/dumbest-security verify "$catalog_dir" "$key_dir" domain.lab
 ```
 
 Only the filename supplies evidence. The expected result is a structured configuration candidate with an unknown version. The embedded demo and scanned catalog have separate evidence modes. Use a new run ID for each scan. Catalog pages accept an optional exclusive `after_id` cursor.
 
 - `scan --summary` omits paths and filenames. Plain `scan` and `scan --plan` include reversible path bytes in hexadecimal. Treat stdout as sensitive. Plans only check lexical and mount policy.
 - Scan exit status 0 indicates complete metadata coverage within the requested scope. Status 2 indicates partial coverage, including skipped entries or cooperative cancellation. Status 1 indicates refusal or failure. A partial scan can be saved with its coverage flag.
-- SQLite is the only enabled persistent backend. Without `--save` the scanner writes no catalog. A saved graph contains opaque occurrence IDs, profile rules and run times. See [storage and validation limits](docs/validation.md). There is no runtime PostgreSQL client.
+- SQLite is the only enabled persistent backend. Without `--save` the scanner writes no catalog. A saved graph contains opaque occurrence IDs, profile rules and run times. See [encrypted storage and backups](docs/catalog.md) and [validation limits](docs/validation.md). There is no runtime PostgreSQL client.
 - Content hints run only in a sealed synthetic test process. No vault access, credential verification, remote APIs, telemetry, automatic updates, hosted CI or external AI.
 
 ## Design and verification

@@ -16,14 +16,30 @@ impl SqliteGraphCatalog {
     pub fn local(
         guard: &OfflineGuard,
         dir: &Path,
+        keys: &Path,
         domain: &str,
         writable: bool,
+    ) -> Result<Self, StorageError> {
+        Self::open(guard, dir, keys, domain, writable, false)
+    }
+
+    fn open(
+        guard: &OfflineGuard,
+        dir: &Path,
+        keys: &Path,
+        domain: &str,
+        writable: bool,
+        create_only: bool,
     ) -> Result<Self, StorageError> {
         if rusqlite::version_number() < 3037000 {
             return Err(Unavailable);
         }
         let mut db = Self::in_memory(domain, ValidationMode::Catalog)?;
         guard.private_directory(dir).map_err(|_| Unavailable)?;
+        if dir.starts_with(keys) || keys.starts_with(dir) {
+            return Err(Unavailable);
+        }
+        let key = super::keys::read_key(guard, keys)?;
         let path = dir.join(NAME);
         let mut exists = false;
         for entry in fs::read_dir(dir).map_err(|_| Unavailable)? {
@@ -31,6 +47,9 @@ impl SqliteGraphCatalog {
                 return Err(Unavailable);
             }
             exists = true;
+        }
+        if exists && create_only {
+            return Err(Unavailable);
         }
         if !exists {
             if !writable {
@@ -55,6 +74,8 @@ impl SqliteGraphCatalog {
                 OpenFlags::SQLITE_OPEN_READ_ONLY
             };
         let mut connection = Connection::open_with_flags(&path, flags).map_err(|_| Unavailable)?;
+        super::keys::unlock(&connection, &key)?;
+        drop(key);
         connection
             .execute_batch(
                 "PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;
@@ -68,17 +89,25 @@ impl SqliteGraphCatalog {
                 "../../../../migrations/sqlite/0003_domain.sql"
             ))
             .map_err(|_| Unavailable)?;
+            tx.execute_batch(include_str!(
+                "../../../../migrations/sqlite/0004_history.sql"
+            ))
+            .map_err(|_| Unavailable)?;
+            let mut secret = zeroize::Zeroizing::new([0u8; 32]);
+            getrandom::fill(secret.as_mut()).map_err(|_| Unavailable)?;
+            tx.execute("INSERT INTO local_identity VALUES(1,?1)", [&secret[..]])
+                .map_err(|_| Unavailable)?;
             tx.execute("INSERT INTO catalog_domain VALUES (1,?1)", [domain])
                 .map_err(|_| Unavailable)?;
             tx.pragma_update(None, "application_id", APP_ID)
                 .map_err(|_| Unavailable)?;
-            tx.pragma_update(None, "user_version", 1)
+            tx.pragma_update(None, "user_version", 2)
                 .map_err(|_| Unavailable)?;
             tx.commit().map_err(|_| Unavailable)?;
         }
         for (key, value) in [
             ("application_id", APP_ID),
-            ("user_version", 1),
+            ("user_version", 2),
             ("trusted_schema", 0),
             ("foreign_keys", 1),
         ] {
@@ -109,5 +138,61 @@ impl SqliteGraphCatalog {
         }
         db.connection = connection;
         Ok(db)
+    }
+}
+
+use super::GraphStoragePort;
+impl SqliteGraphCatalog {
+    /// Explicit local backup/restore. Always create a new destination. A
+    /// failed operation never removes files or replaces an existing catalog.
+    pub fn copy_to(
+        &self,
+        guard: &OfflineGuard,
+        dir: &Path,
+        keys: &Path,
+    ) -> Result<(), StorageError> {
+        use rusqlite::backup::{Backup, StepResult};
+        if self.mode != ValidationMode::Catalog {
+            return Err(InvalidRecord);
+        }
+        self.verify()?;
+        let mut target = Self::open(guard, dir, keys, &self.domain, true, true)?;
+        {
+            let backup =
+                Backup::new(&self.connection, &mut target.connection).map_err(|_| Unavailable)?;
+            if !matches!(backup.step(-1).map_err(|_| Unavailable)?, StepResult::Done) {
+                return Err(Unavailable);
+            }
+        }
+        drop(target);
+        Self::local(guard, dir, keys, &self.domain, false)?.verify()
+    }
+
+    pub fn verify(&self) -> Result<(), StorageError> {
+        let check: String = self
+            .connection
+            .pragma_query_value(None, "integrity_check", |r| r.get(0))
+            .map_err(|_| Corrupt)?;
+        if check != "ok" {
+            return Err(Corrupt);
+        }
+        for sql in ["PRAGMA cipher_integrity_check", "PRAGMA foreign_key_check"] {
+            let mut statement = self.connection.prepare(sql).map_err(|_| Corrupt)?;
+            if statement.exists([]).map_err(|_| Corrupt)? {
+                return Err(Corrupt);
+            }
+        }
+        let mut stmt = self
+            .connection
+            .prepare("SELECT snapshot_id FROM graph_snapshots")
+            .map_err(|_| Corrupt)?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|_| Corrupt)?;
+        for row in rows {
+            let id = ds_domain::RunId::parse(&row.map_err(|_| Corrupt)?).ok_or(Corrupt)?;
+            self.load_graph(&id)?.ok_or(Corrupt)?;
+        }
+        Ok(())
     }
 }

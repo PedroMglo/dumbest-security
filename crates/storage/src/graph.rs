@@ -1,4 +1,7 @@
 //! Domain-scoped snapshots, revalidated on every read.
+pub mod history;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod keys;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod local;
 use crate::StorageError;
@@ -6,6 +9,8 @@ use ds_domain::{
     graph::{self, Graph, ValidatedGraph, ValidationMode, MAX_GRAPH_BYTES},
     RunId,
 };
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use keys::init_key;
 use rusqlite::{params, Connection, OptionalExtension};
 
 const MIGRATION: &str = include_str!("../../../migrations/sqlite/0002_graph_snapshots.sql");
@@ -68,6 +73,33 @@ fn mode_name(mode: ValidationMode) -> &'static str {
     }
 }
 
+fn insert_on(tx: &Connection, id: &RunId, graph: &ValidatedGraph) -> Result<bool, StorageError> {
+    let bytes = serde_json::to_vec(graph.graph()).map_err(|_| StorageError::InvalidRecord)?;
+    if bytes.len() > MAX_GRAPH_BYTES {
+        return Err(StorageError::InvalidRecord);
+    }
+    graph::decode(&bytes, graph.domain(), graph.mode()).map_err(|_| StorageError::InvalidRecord)?;
+    let mode = mode_name(graph.mode());
+    let old:Option<Vec<u8>>=tx.query_row(
+        "SELECT graph_blob FROM graph_snapshots WHERE snapshot_id=?1 AND domain_id=?2 AND evidence_mode=?3",
+        params![id.as_str(),graph.domain(),mode],|r|r.get(0)
+    ).optional().map_err(|_|StorageError::Corrupt)?;
+    if let Some(old) = old {
+        return if old == bytes {
+            Ok(false)
+        } else {
+            Err(StorageError::Conflict)
+        };
+    }
+    tx.execute(
+        "INSERT INTO graph_snapshots(snapshot_id,domain_id,evidence_mode,schema_version,graph_blob)
+        VALUES(?1,?2,?3,1,?4)",
+        params![id.as_str(), graph.domain(), mode, bytes],
+    )
+    .map_err(|_| StorageError::Unavailable)?;
+    Ok(true)
+}
+
 impl GraphStoragePort for SqliteGraphCatalog {
     fn ingest_graph(
         &mut self,
@@ -77,34 +109,11 @@ impl GraphStoragePort for SqliteGraphCatalog {
         if graph.domain() != self.domain || graph.mode() != self.mode {
             return Err(StorageError::InvalidRecord);
         }
-        let bytes = serde_json::to_vec(graph.graph()).map_err(|_| StorageError::InvalidRecord)?;
-        if bytes.len() > MAX_GRAPH_BYTES {
-            return Err(StorageError::InvalidRecord);
-        }
-        // Revalidate the serialized transport before storing it; no opaque
-        // arbitrary JSON or source excerpts cross this port.
-        graph::decode(&bytes, &self.domain, self.mode).map_err(|_| StorageError::InvalidRecord)?;
-        let mode = mode_name(self.mode);
         let tx = self
             .connection
             .transaction()
             .map_err(|_| StorageError::Unavailable)?;
-        let old:Option<Vec<u8>>=tx.query_row(
-            "SELECT graph_blob FROM graph_snapshots WHERE snapshot_id=?1 AND domain_id=?2 AND evidence_mode=?3",
-            params![snapshot.as_str(),&self.domain,mode],|r|r.get(0)
-        ).optional().map_err(|_|StorageError::Corrupt)?;
-        if let Some(old) = old {
-            return if old == bytes {
-                Ok(())
-            } else {
-                Err(StorageError::Conflict)
-            };
-        }
-        tx.execute(
-            "INSERT INTO graph_snapshots(snapshot_id,domain_id,evidence_mode,schema_version,graph_blob)
-             VALUES(?1,?2,?3,1,?4)",
-            params![snapshot.as_str(),&self.domain,mode,bytes]
-        ).map_err(|_|StorageError::Unavailable)?;
+        insert_on(&tx, snapshot, graph)?;
         tx.commit().map_err(|_| StorageError::Unavailable)
     }
 

@@ -15,6 +15,7 @@ pub fn now() -> String {
 
 pub struct Selection {
     dir: PathBuf,
+    keys: PathBuf,
     domain: String,
     run: RunId,
 }
@@ -22,30 +23,47 @@ pub struct Selection {
 impl Selection {
     pub fn parse(args: &mut impl Iterator<Item = OsString>) -> Option<Self> {
         let dir = PathBuf::from(args.next()?);
+        let keys = PathBuf::from(args.next()?);
         let domain = args.next()?.into_string().ok()?;
         let run = RunId::parse(args.next()?.to_str()?)?;
-        if !dir.is_absolute() || domain.len() > 128 {
+        if !keys.is_absolute() || !dir.is_absolute() || domain.len() > 128 {
             return None;
         }
-        Some(Self { dir, domain, run })
+        Some(Self {
+            dir,
+            keys,
+            domain,
+            run,
+        })
     }
     pub fn save(
         &self,
         guard: &OfflineGuard,
         report: &ScanReport,
         start: &str,
+        targets: &[PathBuf],
+        recursive: bool,
     ) -> Result<(), &'static str> {
         let g = ds_discovery::projection::snapshot(report, &self.domain, start, &now())
             .map_err(|_| "invalid_snapshot")?;
-        let mut db = SqliteGraphCatalog::local(guard, &self.dir, &self.domain, true)
+        let mut db = SqliteGraphCatalog::local(guard, &self.dir, &self.keys, &self.domain, true)
             .map_err(|_| "catalog_unavailable")?;
-        db.ingest_graph(&self.run, &g).map_err(|e| match e {
-            ds_storage::StorageError::Conflict => "snapshot_conflict",
-            _ => "snapshot_write_failed",
-        })
+        let cwd = std::env::current_dir().map_err(|_| "invalid_scope")?;
+        let mut roots = targets
+            .iter()
+            .map(|t| ds_discovery::normalize(t, &cwd).unwrap_or_else(|| t.clone()))
+            .collect::<Vec<_>>();
+        roots.sort();
+        roots.dedup();
+        db.record_scan(&self.run, &g, report, &roots, recursive)
+            .map_err(|e| match e {
+                ds_storage::StorageError::Conflict => "snapshot_conflict",
+                _ => "snapshot_write_failed",
+            })
     }
     fn load(&self, guard: &OfflineGuard) -> Option<ValidatedGraph> {
-        let db = SqliteGraphCatalog::local(guard, &self.dir, &self.domain, false).ok()?;
+        let db =
+            SqliteGraphCatalog::local(guard, &self.dir, &self.keys, &self.domain, false).ok()?;
         db.load_graph(&self.run).ok()?
     }
 }
@@ -56,6 +74,47 @@ pub fn query(
     mut args: impl Iterator<Item = OsString>,
 ) -> Option<Value> {
     use ds_domain::graph::{decode, ValidationMode};
+    if matches!(cmd, "verify" | "copy" | "history" | "diff" | "coverage") {
+        let dir = PathBuf::from(args.next()?);
+        let keys = PathBuf::from(args.next()?);
+        let domain = args.next()?.into_string().ok()?;
+        let mut db = SqliteGraphCatalog::local(guard, &dir, &keys, &domain, false).ok()?;
+        if cmd == "history" {
+            let after = match args.next() {
+                None => 0,
+                Some(n) => n.to_str()?.parse().ok()?,
+            };
+            if args.next().is_some() {
+                return None;
+            }
+            return Some(json!({"schema_version":1,"runs":db.history(after).ok()?}));
+        }
+        if cmd == "coverage" || cmd == "diff" {
+            use ds_domain::coverage::CoverageReader;
+            let first = RunId::parse(args.next()?.to_str()?)?;
+            let reply = if cmd == "coverage" {
+                json!(db.coverage(&first).ok()??)
+            } else {
+                let second = RunId::parse(args.next()?.to_str()?)?;
+                json!({"schema_version":1,"comparison":db.difference(&first,&second).ok()?})
+            };
+            return args.next().is_none().then_some(reply);
+        }
+        if cmd == "copy" {
+            let dest = PathBuf::from(args.next()?);
+            let dest_keys = PathBuf::from(args.next()?);
+            if args.next().is_some() {
+                return None;
+            }
+            db.copy_to(guard, &dest, &dest_keys).ok()?;
+        } else {
+            if args.next().is_some() {
+                return None;
+            }
+            db.verify().ok()?;
+        }
+        return Some(json!({"schema_version":1,"verified":true}));
+    }
     let (cmd, g) = if cmd == "demo" {
         let fixture = include_bytes!("../../../fixtures/graph-v1.json");
         (

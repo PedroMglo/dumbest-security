@@ -1,6 +1,6 @@
 # Native migration and local verification
 
-Use an unprivileged user on trusted local Linux x86_64. The workspace requires Rust stable (declared minimum 1.85), Cargo, rustfmt, Clippy, a native linker, pkg-config, SQLite 3.37+ and recent libseccomp development files. Pre-provision and verify the locked crates. Keep the checkout and all data off synchronized or remote storage. Use only synthetic fixtures. No hosted CI.
+Use an unprivileged user on trusted local Linux x86_64. The workspace requires Rust stable (declared minimum 1.85), Cargo, rustfmt, Clippy, a native linker, pkg-config, OpenSSL development headers for bundled SQLCipher and recent libseccomp development files. Pre-provision and verify the locked crates. Keep the checkout and all data off synchronized or remote storage. Use only synthetic fixtures. No hosted CI.
 
 ```sh
 cargo fmt --all -- --check

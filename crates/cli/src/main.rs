@@ -18,18 +18,39 @@ fn main() -> std::process::ExitCode {
         println!(
             "Experimental offline metadata CLI. Synthetic inputs only.
   profiles
-  scan [--plan | --summary] [--save ABS_DIR DOMAIN RUN] [--no-recursive]
+  init-key KEY_DIR
+  history ABS_DIR KEY_DIR DOMAIN [AFTER_SEQUENCE]
+  coverage ABS_DIR KEY_DIR DOMAIN RUN
+  diff ABS_DIR KEY_DIR DOMAIN FIRST SECOND
+  verify ABS_DIR KEY_DIR DOMAIN
+  copy ABS_DIR KEY_DIR DOMAIN NEW_DIR NEW_KEY_DIR
+  scan [--plan | --summary] [--save ABS_DIR KEY_DIR DOMAIN RUN] [--no-recursive]
        [--max-entries N] [--max-depth N] [--max-seconds S] [--] TARGET...
-  catalog ABS_DIR DOMAIN RUN [AFTER_ID]
-  lineage ABS_DIR DOMAIN RUN NODE [--as-of RFC3339]
-  impact ABS_DIR DOMAIN RUN NODE
-  review ABS_DIR DOMAIN RUN RFC3339
+  catalog ABS_DIR KEY_DIR DOMAIN RUN [AFTER_ID]
+  lineage ABS_DIR KEY_DIR DOMAIN RUN NODE [--as-of RFC3339]
+  impact ABS_DIR KEY_DIR DOMAIN RUN NODE
+  review ABS_DIR KEY_DIR DOMAIN RUN RFC3339
   demo catalog|lineage|impact|review [QUERY_ARGS...]
 
 Scan and plan include sensitive reversible paths. Use scan --summary to omit them.
 Use a dedicated local directory with mode 0700. Plans cannot save snapshots.
 Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         );
+        return std::process::ExitCode::SUCCESS;
+    }
+    if cmd == "init-key" {
+        let Some(dir) = args.next() else {
+            return error("invalid_key_request");
+        };
+        if args.next().is_some() {
+            return error("invalid_key_request");
+        }
+        let Ok(guard) = ds_isolation::OfflineGuard::enter() else {
+            return error("offline_guard_unavailable");
+        };
+        if ds_storage::graph::init_key(&guard, std::path::Path::new(&dir)).is_err() {
+            return error("key_init_failed");
+        }
         return std::process::ExitCode::SUCCESS;
     }
     if cmd == "profiles" {
@@ -51,7 +72,11 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         );
         return std::process::ExitCode::SUCCESS;
     }
-    if let Some(command @ ("catalog" | "lineage" | "review" | "impact" | "demo")) = cmd.to_str() {
+    if let Some(
+        command @ ("catalog" | "lineage" | "review" | "impact" | "demo" | "verify" | "copy"
+        | "coverage" | "history" | "diff"),
+    ) = cmd.to_str()
+    {
         let Ok(guard) = ds_isolation::OfflineGuard::enter() else {
             return error("offline_guard_unavailable");
         };
@@ -155,23 +180,18 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
                 return error("invalid_report");
             }
             if let Some(selection) = save {
-                if let Err(message) = selection.save(&guard, &report, &start) {
+                if let Err(message) = selection.save(&guard, &report, &start, &targets, recursive) {
                     return error(message);
                 }
             }
             if summary {
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "mode":"metadata_summary", "schema_version":1,
-                        "profile_registry_version":report.profile_registry_version,
-                        "visited":report.visited, "regular_file_visits":report.regular_file_visits,
-                        "unmatched_regular_file_visits":report.unmatched_regular_file_visits,
-                        "unique_candidates":report.candidates.len(),
-                        "skipped":report.skipped,"complete_within_requested_scope":report.complete_within_requested_scope,
-                        "content_examined":false
-                    })
-                );
+                let Some(record) = ds_domain::coverage::Summary::from_scan(&report) else {
+                    return error("invalid_summary");
+                };
+                if serde_json::to_writer(std::io::stdout().lock(), &record).is_err() {
+                    return error("serialization_failed");
+                }
+                println!();
             } else if serde_json::to_writer(std::io::stdout().lock(), &report).is_err() {
                 return error("serialization_failed");
             } else {

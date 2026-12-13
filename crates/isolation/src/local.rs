@@ -183,3 +183,34 @@ impl OfflineGuard {
         Ok(())
     }
 }
+
+impl OfflineGuard {
+    /// Reopen only an owner-only regular file pinned below a private directory.
+    /// No arbitrary path is accepted from a record in the catalog.
+    pub fn private_input(&self, dir: &Path, name: &str) -> io::Result<File> {
+        use std::os::unix::fs::MetadataExt;
+        self.private_directory(dir)?;
+        if name.is_empty() || name.contains('/') || matches!(name, "." | "..") {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let parent = self.target(dir)?;
+        let pinned = self.child(&parent, &dir.join(name))?;
+        let verify = |m: &std::fs::Metadata| {
+            // SAFETY: geteuid has no arguments.
+            m.is_file()
+                && m.nlink() == 1
+                && m.mode() & 0o7777 == 0o600
+                && m.uid() == unsafe { libc::geteuid() }
+        };
+        let before = pinned.metadata()?;
+        if !verify(&before) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let input = File::open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))?;
+        let after = input.metadata()?;
+        if !verify(&after) || (before.dev(), before.ino()) != (after.dev(), after.ino()) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(input)
+    }
+}
