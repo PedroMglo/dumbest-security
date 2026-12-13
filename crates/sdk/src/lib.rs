@@ -9,6 +9,7 @@ use ds_isolation::OfflineGuard;
 pub use ds_lineage::{
     catalog::{Filter, Page},
     plan::{Assessment, Change},
+    timeline::{ImpactDiff, Timeline},
     Direction, Limits, QueryResult,
 };
 use overview::Overview;
@@ -89,6 +90,29 @@ impl<'a> Session<'a> {
         known: Option<&str>,
     ) -> Option<Response<ds_lineage::timeline::Timeline<'a>>> {
         Some(self.response(ds_lineage::timeline::compare(self.graph, id, start, end, known).ok()?))
+    }
+    pub fn impact_at(
+        &self,
+        id: &str,
+        at: &str,
+        known: Option<&str>,
+        limits: Limits,
+    ) -> Option<Response<QueryResult>> {
+        Some(
+            self.response(ds_lineage::timeline::impact_at(self.graph, id, at, known, limits).ok()?),
+        )
+    }
+    pub fn impact_diff(
+        &self,
+        id: &str,
+        start: &str,
+        end: &str,
+        known: Option<&str>,
+        limits: Limits,
+    ) -> Option<Response<ImpactDiff>> {
+        Some(self.response(
+            ds_lineage::timeline::impact_diff(self.graph, id, start, end, known, limits).ok()?,
+        ))
     }
     pub fn impact(&self, id: &str, limits: Limits) -> Option<Response<QueryResult>> {
         Some(self.response(self.traversal.impact(id, limits).ok()?))

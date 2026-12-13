@@ -31,7 +31,7 @@ fn main() -> std::process::ExitCode {
           [--purpose unknown|service|personal|test|backup] [--requires-review true|false]
   history ABS_DIR KEY_DIR DOMAIN [AFTER_SEQUENCE]
   snapshot ABS_DIR KEY_DIR domain.synthetic RUN
-  from-snapshot overview|catalog|identity|find|plan|timeline|lineage|impact|review [QUERY_ARGS...]
+  from-snapshot overview|catalog|identity|find|plan|timeline|lineage|impact|impact-diff|review [QUERY_ARGS...]
   coverage ABS_DIR KEY_DIR DOMAIN RUN
   trace ABS_DIR KEY_DIR DOMAIN RUN OCCURRENCE [AFTER_SEQUENCE]
   diff ABS_DIR KEY_DIR DOMAIN FIRST SECOND
@@ -48,9 +48,10 @@ fn main() -> std::process::ExitCode {
   plan ABS_DIR KEY_DIR DOMAIN RUN NODE remove-file|rotate|replace-certificate|revoke-certificate
   timeline ABS_DIR KEY_DIR DOMAIN RUN NODE START END [--known-at RFC3339]
   lineage ABS_DIR KEY_DIR DOMAIN RUN NODE [--as-of RFC3339]
-  impact ABS_DIR KEY_DIR DOMAIN RUN NODE
+  impact ABS_DIR KEY_DIR DOMAIN RUN NODE [--as-of RFC3339 [--known-at RFC3339]]
+  impact-diff ABS_DIR KEY_DIR DOMAIN RUN NODE START END [--known-at RFC3339]
   review ABS_DIR KEY_DIR DOMAIN RUN RFC3339
-  demo overview|catalog|identity|find|plan|timeline|lineage|impact|review [QUERY_ARGS...]
+  demo overview|catalog|identity|find|plan|timeline|lineage|impact|impact-diff|review [QUERY_ARGS...]
 
 Scan and plan include sensitive reversible paths. Use scan --summary to omit them.
 Use a dedicated local directory with mode 0700. Plans cannot save snapshots.
@@ -160,7 +161,7 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         command @ ("assign" | "members" | "identity-events" | "overview" | "reconcile" | "timeline"
         | "events" | "annotate" | "reviews" | "from-snapshot" | "snapshot" | "identity"
         | "trace" | "plan" | "find" | "catalog" | "lineage" | "review" | "impact"
-        | "demo" | "verify" | "copy" | "coverage" | "history" | "diff"),
+        | "impact-diff" | "demo" | "verify" | "copy" | "coverage" | "history" | "diff"),
     ) = cmd.to_str()
     {
         let Ok(guard) = ds_isolation::OfflineGuard::enter() else {

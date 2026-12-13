@@ -113,6 +113,96 @@ pub fn compare<'a>(
     })
 }
 
+use super::{dependency_edges, walk, Limits, QueryResult};
+
+/// Structural membership is undated. Keep it as common context at both
+/// endpoints and qualify only recorded assertions by effective and known time.
+pub fn impact_at(
+    g: &ValidatedGraph,
+    id: &str,
+    at: &str,
+    known_at: Option<&str>,
+    limits: Limits,
+) -> Result<QueryResult, QueryError> {
+    let time = |v: &str| timestamp(v).map_err(|_| QueryError::InvalidTime);
+    let known = time(known_at.unwrap_or(at))?;
+    let t = time(at)?;
+    let mut visible = Vec::new();
+    for r in &g.graph().relationships {
+        if time(&r.observed_at)? <= known
+            && time(r.valid_from.as_deref().unwrap_or(&r.observed_at))? <= t
+            && r.valid_to
+                .as_deref()
+                .map(time)
+                .transpose()?
+                .is_none_or(|to| t < to)
+        {
+            visible.push(r);
+        }
+    }
+    walk(g, id, &dependency_edges(g, visible), limits, true)
+}
+
+#[derive(Serialize)]
+pub struct ImpactDiff {
+    pub before: QueryResult,
+    pub after: QueryResult,
+    pub gained: Vec<String>,
+    pub lost: Vec<String>,
+    pub changed: Vec<String>,
+    pub traversal_complete: bool,
+    pub snapshot_membership_only: bool,
+    pub known_at: String,
+    pub start: String,
+    pub end: String,
+}
+
+/// Fix the knowledge horizon for both endpoints. A truncated traversal can
+/// hide shorter or stronger paths, so withhold all derived changes in that case.
+pub fn impact_diff(
+    g: &ValidatedGraph,
+    id: &str,
+    start: &str,
+    end: &str,
+    known_at: Option<&str>,
+    limits: Limits,
+) -> Result<ImpactDiff, QueryError> {
+    use std::collections::BTreeMap;
+    if timestamp(start).map_err(|_| QueryError::InvalidTime)?
+        >= timestamp(end).map_err(|_| QueryError::InvalidTime)?
+    {
+        return Err(QueryError::InvalidTime);
+    }
+    let known = known_at.unwrap_or(end);
+    let before = impact_at(g, id, start, Some(known), limits)?;
+    let after = impact_at(g, id, end, Some(known), limits)?;
+    let traversal_complete = !(before.truncated || after.truncated);
+    let (mut gained, mut lost, mut changed) = (vec![], vec![], vec![]);
+    if traversal_complete {
+        let mut old: BTreeMap<_, _> = before.reached.iter().map(|n| (&n.id, n)).collect();
+        for n in &after.reached {
+            match old.remove(&n.id) {
+                None => gained.push(n.id.clone()),
+                Some(previous) if n != previous => changed.push(n.id.clone()),
+                _ => {}
+            }
+        }
+        lost.extend(old.into_keys().cloned());
+    }
+    Ok(ImpactDiff {
+        before,
+        after,
+        gained,
+        lost,
+        changed,
+        traversal_complete,
+        snapshot_membership_only: true,
+        known_at: known.into(),
+        start: start.into(),
+        end: end.into(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +234,33 @@ mod tests {
             .unwrap()
             .items
             .is_empty());
+        let diff = impact_diff(&g, "asset.a", mid, end, Some(known), Limits::default()).unwrap();
+        assert_eq!(diff.lost, ["workload.demo"]);
+        assert!(diff
+            .before
+            .reached
+            .iter()
+            .any(|r| r.id == "workload.demo" && !r.confirmed_path_found && r.min_hops == 2));
+        assert!(
+            impact_diff(&g, "asset.a", mid, end, None, Limits::default())
+                .unwrap()
+                .lost
+                .is_empty()
+        );
+        let cut = impact_diff(
+            &g,
+            "asset.a",
+            mid,
+            end,
+            Some(known),
+            Limits {
+                nodes: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!cut.traversal_complete);
+        assert!(cut.gained.is_empty() && cut.lost.is_empty() && cut.changed.is_empty());
         let history = compare(&g, "asset.a", early, end, Some(known)).unwrap();
         assert_eq!(history.total, 1);
         assert!(history.items[0].learned_after_start);

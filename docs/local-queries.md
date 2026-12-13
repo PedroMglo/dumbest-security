@@ -36,3 +36,16 @@ Each SDK session lazily prepares sorted adjacency for bidirectional lineage and 
 The ds-desktop crate renders a native egui catalog, kind and ID filters, a 24-item page, profile evidence, related nodes, impact and an optional RFC3339 lineage filter. The Overview tab shows aggregate counts and confidence bars. Select a category to filter the catalog or select it again to clear the filter. Selecting a catalog item opens lineage. The Review tab evaluates the [local policy](reference-governance.md) at a supplied RFC3339 time. Selecting a subject or related item opens lineage. Editing the time clears stale results. Each view holds one session. A traversal shows at most 64 other nodes and reports truncation. Changing the domain requires a new session and view. There is no HTML, webview, automatic URL handling, downloaded font, listener or window backend.
 
 The standalone integration test renders and tessellates synthetic views in memory under Seccomp and checks for unexpected platform commands. This validates the widget only. No desktop executable, compositor connection, clipboard, accessibility bridge or packaged application is enabled. A native display backend requires a separate review of local IPC and input/output authorization. The scanner must never receive a display connection.
+
+## Time-qualified potential impact
+
+```sh
+target/debug/dumbest-security demo impact asset.a --as-of 2026-01-01T00:00:00Z
+target/debug/dumbest-security demo impact-diff asset.a 2025-12-31T23:59:59Z 2026-01-01T00:00:00Z
+```
+
+The example gains an inferred path to workload.demo. Add `--known-at 2025-12-31T23:59:59Z` to exclude that later evidence. Both commands also work through from-snapshot and with DB_DIR KEY_DIR DOMAIN RUN before the node ID. The SDK exposes impact_at and impact_diff. Bare impact still considers all recorded evidence.
+
+Both endpoints use the same observation cutoff, defaulting to the end of the interval. Validity includes the start and excludes the end. A missing start defaults to the observation. Structural links are undated snapshot context throughout. This comparison cannot reconstruct historical node populations or detect a dependency that appeared and disappeared between endpoints. Use timeline for transient assertions.
+
+Gained and lost refer to graph reachability only. Changed means a different minimum distance or confirmed path flag. Inspect before and after links for evidence changes. If either search exceeds a limit the three lists are suppressed and traversal_complete is false. Coverage can remain partial even when traversal finishes.

@@ -1322,3 +1322,41 @@ fn explicit_identity_across_runs_and_corrections() {
     query(&["copy", db, key, "lab", dest, key]);
     assert_eq!(query(&["identity-events", dest, key, "lab"]), log);
 }
+
+#[test]
+fn impact_endpoints_share_one_knowledge_horizon() {
+    let a = "2025-12-31T23:59:59Z";
+    let b = "2026-01-01T00:00:00Z";
+    let diff = query(&["demo", "impact-diff", "asset.a", a, b]);
+    let result = &diff["result"];
+    assert_eq!(result["gained"], serde_json::json!(["workload.demo"]));
+    assert_eq!(result["known_at"], b);
+    assert_eq!(
+        result["after"],
+        query(&["demo", "impact", "asset.a", "--as-of", b])["result"]
+    );
+    assert_eq!(
+        result["before"],
+        query(&["demo", "impact", "asset.a", "--as-of", b, "--known-at", a])["result"]
+    );
+    assert_eq!(
+        query(&["demo", "impact-diff", "asset.a", a, b, "--known-at", a])["result"]["gained"],
+        serde_json::json!([])
+    );
+    for args in [
+        vec!["impact-diff", "asset.a", b, a],
+        vec!["impact", "asset.a", "--known-at", a],
+        vec![
+            "impact",
+            "asset.a",
+            "--as-of",
+            a,
+            "--known-at",
+            "synthetic-invalid",
+        ],
+    ] {
+        let output = cli(&[&["demo"][..], &args].concat());
+        assert!(!output.status.success());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("synthetic-invalid"));
+    }
+}

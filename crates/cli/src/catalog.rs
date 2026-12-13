@@ -244,7 +244,7 @@ pub fn query(
                 limit: 100
             })?)
         }
-        "timeline" => {
+        "timeline" | "impact-diff" => {
             let start = args.next()?.into_string().ok()?;
             let end = args.next()?.into_string().ok()?;
             let known = match args.next() {
@@ -252,7 +252,11 @@ pub fn query(
                 Some(flag) if flag == "--known-at" => Some(args.next()?.into_string().ok()?),
                 _ => return None,
             };
-            json!(view.timeline(arg?, &start, &end, known.as_deref())?)
+            if cmd == "timeline" {
+                json!(view.timeline(arg?, &start, &end, known.as_deref())?)
+            } else {
+                json!(view.impact_diff(arg?, &start, &end, known.as_deref(), Default::default())?)
+            }
         }
         "lineage" => {
             let at = match args.next() {
@@ -263,7 +267,19 @@ pub fn query(
             json!(view.lineage(arg?, Direction::Both, at.as_deref(), Default::default())?)
         }
         "identity" => json!(view.identity(arg?)?),
-        "impact" => json!(view.impact(arg?, Default::default())?),
+        "impact" => match args.next() {
+            None => json!(view.impact(arg?, Default::default())?),
+            Some(flag) if flag == "--as-of" => {
+                let at = args.next()?.into_string().ok()?;
+                let known = match args.next() {
+                    None => None,
+                    Some(f) if f == "--known-at" => Some(args.next()?.into_string().ok()?),
+                    _ => return None,
+                };
+                json!(view.impact_at(arg?, &at, known.as_deref(), Default::default())?)
+            }
+            _ => return None,
+        },
         "review" => json!(view.review(arg?)?),
         "plan" => {
             let action = match args.next()?.to_str()? {

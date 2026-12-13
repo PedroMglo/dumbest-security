@@ -231,6 +231,12 @@ pub fn impact(
 }
 
 fn dependencies(graph: &ValidatedGraph) -> Adjacency {
+    dependency_edges(graph, &graph.graph().relationships)
+}
+fn dependency_edges<'a>(
+    graph: &ValidatedGraph,
+    assertions: impl IntoIterator<Item = &'a ds_domain::graph::Relationship>,
+) -> Adjacency {
     use Relation as R;
     let mut adj = Adjacency::new();
     for (from, to, relation) in structural_links(graph) {
@@ -246,7 +252,7 @@ fn dependencies(graph: &ValidatedGraph) -> Adjacency {
             true,
         );
     }
-    for r in &graph.graph().relationships {
+    for r in assertions {
         let (from, to, confirmed) = match r.relation {
             R::ConsumedBy => (&r.from_id, &r.to_id, r.confidence == Confidence::Confirmed),
             R::References | R::DependsOn | R::SignedBy => {
