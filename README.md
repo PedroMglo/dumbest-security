@@ -1,31 +1,27 @@
 # dumbest-security
 
-**Rust-native, offline discovery** and security asset lineage. SQLite default; opt-in native PostgreSQL storage planned under a separate security boundary. No cloud, telemetry, remote validation or automatic uploads. See [mandatory offline policy](docs/offline-policy.md). Independent of other projects.
+Rust-native security asset lineage. All discovery and secret processing offline. SQLite by default; optional PostgreSQL on an explicitly configured private network (LAN or Tailscale) through a separate restricted persistence adapter, once implemented and validated. No public endpoints, telemetry, online verification or cloud integration.
 
-**Development preview:** the initial implementation is an offline, metadata-only inventory of explicitly authorized files/directories on Linux (mandatory kernel-level network guard). It classifies candidate asset files by name, not by contents. It does NOT detect actual passwords, unlock vaults, resolve dependencies, or modify files yet. Do not rely on it as a security audit.
+**Rust migration draft. Not compiled or validated yet. Do not scan real credentials or sensitive files.** See [migration and local validation](docs/rust-migration.md). The earlier Python preview is retained unchanged only for parity evidence, not for new development.
 
-## Legacy preview (not the supported Rust product)
-
-Requires locally pre-provisioned Python 3.11+ and compatible libseccomp.so.2 on Linux. No online installation or runtime network access. Start from a trusted local checkout; the scanner refuses to run without the offline guard.
+## Local development (pre-provisioned dependencies only)
 
 ```sh
-python3 -E -S -B -m dumbest_security scan --plan ./example
-python3 -E -S -B -m dumbest_security scan ./example
-python3 -E -S -B -m dumbest_security scan --no-recursive ./example ./example/config.env
-python3 -E -S -B -m unittest discover -s tests -p test_offline.py -v
-python3 -E -S -B -m unittest discover -s tests -p test_scanner.py -v
+cargo generate-lockfile --offline
+cargo fmt --all -- --check
+cargo check --workspace --offline --locked --all-targets
+cargo test --workspace --offline --locked
 ```
 
-Paths must be explicitly provided. The default limits are 10,000 entries, 32 directory levels and 30 seconds; skipped paths and budget exhaustion are reported. This is not a full-system scan. Reports contain paths that may be sensitive; keep them local. No input file contents are opened or read.
+The proposed native CLI accepts explicit file/directory targets and a plan, for synthetic fixtures only. Linux x86_64 first; mandatory seccomp guard. No content scanning. The first SQLite adapter is in-memory only; PostgreSQL schema is a draft and no database communication is implemented.
 
-## Design
+## Architecture and security
 
-- [Architecture and reuse decisions](docs/architecture.md)
-- [Threat model and security gates](docs/threat-model.md)
-- [Versioned graph contract](contracts/graph-v1.schema.json) and [synthetic example](fixtures/graph-v1.json)
-- [Contract semantics and migration](docs/contract.md)
+- [Rust and persistence ADR-007](docs/rust-storage-architecture.md)
+- [Offline policy](docs/offline-policy.md)
+- [Architecture and reuse](docs/architecture.md)
+- [Threat model](docs/threat-model.md)
+- [Graph contract](contracts/graph-v1.schema.json)
 - [Roadmap](https://github.com/PedroMglo/dumbest-security/issues)
 
-Read-only by default. Network communication is forbidden, not a configurable feature. Remote/unknown mounts are excluded. No hosted CI or dependency download during execution or tests. Use a local unsynchronized workspace and trusted local output. Secret values never belong in the catalog or diagnostics. Metadata and filenames may themselves be sensitive. All tests must use synthetic fixtures.
-
-Rust is the sole first-party implementation language. The Python preview is retained temporarily as migration evidence; no new Python functionality. See [ADR-007](docs/rust-storage-architecture.md). Native SQLite/PostgreSQL adapters and Rust migration are planned, not implemented yet. License selection pending dependency review and owner confirmation.
+Use only synthetic fixtures in development and tests. No hosted CI or dependency download. Never publish real security metadata or scan results.

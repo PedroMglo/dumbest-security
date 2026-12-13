@@ -1,0 +1,19 @@
+CREATE TABLE scan_runs (
+    run_id TEXT PRIMARY KEY NOT NULL,
+    visited INTEGER NOT NULL CHECK (visited BETWEEN 0 AND 1000000),
+    complete INTEGER NOT NULL CHECK (complete IN (0,1))
+) STRICT;
+CREATE TABLE scan_skips (
+    run_id TEXT NOT NULL REFERENCES scan_runs(run_id) ON DELETE CASCADE,
+    reason TEXT NOT NULL,
+    count INTEGER NOT NULL CHECK (count BETWEEN 1 AND 1000000),
+    PRIMARY KEY (run_id, reason)
+) STRICT;
+CREATE TABLE occurrences (
+    run_id TEXT NOT NULL REFERENCES scan_runs(run_id) ON DELETE CASCADE,
+    path_hex TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+    evidence TEXT NOT NULL CHECK (evidence = 'filename_only'),
+    PRIMARY KEY (run_id, path_hex)
+) STRICT;

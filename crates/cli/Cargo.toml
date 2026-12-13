@@ -1,0 +1,15 @@
+[package]
+name = "dumbest-security"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ds-domain.workspace = true
+ds-isolation.workspace = true
+ds-discovery.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,205 @@
+//! Linux-only fail-closed guard. No external traffic or socket-based services.
+//! Not a complete sandbox: stronger filesystem/IPC confinement remains a gate.
+use std::{collections::BTreeMap, path::{Path, PathBuf}};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuardError {
+    UnsupportedPlatform, MountPolicy, StartupDescriptors, FilterUnavailable,
+}
+
+#[derive(Debug)]
+pub struct MountPolicy {
+    allowed: BTreeMap<PathBuf, bool>,
+}
+
+const LOCAL_FS: &[&str] = &["ext2","ext3","ext4","btrfs","xfs","f2fs",
+    "tmpfs","ramfs","vfat","exfat","ntfs3","zfs","overlay","squashfs","erofs","iso9660","udf"];
+
+#[cfg(unix)]
+fn decode_mount_path(s: &str) -> Result<PathBuf, GuardError> {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let mut bytes = Vec::new();
+    let mut input = s.bytes();
+    while let Some(b) = input.next() {
+        if b == b'\\' {
+            let a = input.next().ok_or(GuardError::MountPolicy)?;
+            let c = input.next().ok_or(GuardError::MountPolicy)?;
+            let d = input.next().ok_or(GuardError::MountPolicy)?;
+            if !(b'0'..=b'3').contains(&a) || !(b'0'..=b'7').contains(&c) || !(b'0'..=b'7').contains(&d) {
+                return Err(GuardError::MountPolicy);
+            }
+            bytes.push((a-b'0')*64+(c-b'0')*8+(d-b'0'));
+        } else { bytes.push(b); }
+    }
+    Ok(PathBuf::from(OsString::from_vec(bytes)))
+}
+
+impl MountPolicy {
+    #[cfg(unix)]
+    pub fn parse(raw: &str) -> Result<Self, GuardError> {
+        let mut allowed = BTreeMap::new();
+        for line in raw.lines() {
+            let (before, after) = line.split_once(" - ").ok_or(GuardError::MountPolicy)?;
+            let point = decode_mount_path(before.split_whitespace().nth(4).ok_or(GuardError::MountPolicy)?)?;
+            let ty = after.split_whitespace().next().ok_or(GuardError::MountPolicy)?;
+            if !point.is_absolute() { return Err(GuardError::MountPolicy); }
+            let local = LOCAL_FS.contains(&ty);
+            allowed.entry(point).and_modify(|v| *v = *v && local).or_insert(local);
+        }
+        if !allowed.contains_key(Path::new("/")) { return Err(GuardError::MountPolicy); }
+        Ok(Self { allowed })
+    }
+    #[cfg(target_os = "linux")]
+    pub fn current() -> Result<Self, GuardError> {
+        let raw = std::fs::read_to_string("/proc/self/mountinfo").map_err(|_| GuardError::MountPolicy)?;
+        Self::parse(&raw)
+    }
+    pub fn permits(&self, path: &Path) -> bool {
+        use std::path::Component;
+        path.is_absolute() && !path.components().any(|c| c == Component::ParentDir)
+            && self.allowed.get(Path::new("/")) == Some(&true)
+            && path.ancestors().all(|p| self.allowed.get(p) != Some(&false))
+    }
+}
+
+/// Capability token: discovery cannot construct a guard without installing
+/// the kernel filter. Keep it in the dedicated scanner process.
+pub struct OfflineGuard {
+    mounts: MountPolicy,
+    _not_send: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+impl OfflineGuard {
+    pub fn enter() -> Result<Self, GuardError> {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            let mounts = MountPolicy::current()?;
+            linux::check_startup(&mounts)?;
+            linux::install()?;
+            Ok(Self { mounts, _not_send: std::marker::PhantomData })
+        }
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        { Err(GuardError::UnsupportedPlatform) }
+    }
+    pub fn mounts(&self) -> &MountPolicy { &self.mounts }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod linux {
+    use super::*;
+    use std::{ffi::{c_void, CString}, fs, os::unix::fs::FileTypeExt};
+
+    // Narrow binding to the installed, reviewed libseccomp C ABI. No custom
+    // syscall-number table or raw BPF program. Fedora needs libseccomp-devel.
+    #[link(name = "seccomp")]
+    extern "C" {
+        fn seccomp_init(def_action: u32) -> *mut c_void;
+        fn seccomp_release(ctx: *mut c_void);
+        fn seccomp_syscall_resolve_name(name: *const libc::c_char) -> libc::c_int;
+        fn seccomp_rule_add_array(ctx: *mut c_void, action: u32, syscall: libc::c_int,
+            arg_cnt: libc::c_uint, arg_array: *const c_void) -> libc::c_int;
+        fn seccomp_attr_set(ctx: *mut c_void, attr: libc::c_int, value: u32) -> libc::c_int;
+        fn seccomp_load(ctx: *mut c_void) -> libc::c_int;
+    }
+
+    struct Context(*mut c_void);
+    impl Drop for Context {
+        fn drop(&mut self) {
+            // SAFETY: owned non-null libseccomp context, released exactly once.
+            unsafe { seccomp_release(self.0) }
+        }
+    }
+
+    pub(super) fn check_startup(policy: &MountPolicy) -> Result<(), GuardError> {
+        let err = |_| GuardError::StartupDescriptors;
+        let cwd = std::env::current_dir().map_err(err)?;
+        if !policy.permits(&cwd) || fs::read_dir("/proc/self/task").map_err(err)?.count() != 1 {
+            return Err(GuardError::StartupDescriptors);
+        }
+        // Drop the iterator before inspecting descriptors; its own FD disappears.
+        let mut descriptors = Vec::new();
+        for entry in fs::read_dir("/proc/self/fd").map_err(err)? {
+            let path = entry.map_err(err)?.path();
+            let n = path.file_name().and_then(|n| n.to_str()).and_then(|s| s.parse::<u32>().ok())
+                .ok_or(GuardError::StartupDescriptors)?;
+            descriptors.push((n,path));
+        }
+        for (n,path) in descriptors {
+            let meta = match fs::metadata(&path) {
+                Ok(m) => m,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return Err(GuardError::StartupDescriptors),
+            };
+            let kind = meta.file_type();
+            if kind.is_socket() || n > 2 {
+                return Err(GuardError::StartupDescriptors);
+            }
+            if kind.is_file() || kind.is_dir() {
+                let target = fs::read_link(path).map_err(err)?;
+                if !policy.permits(&target) { return Err(GuardError::StartupDescriptors); }
+            } else if !(kind.is_char_device() || kind.is_fifo()) {
+                return Err(GuardError::StartupDescriptors);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn install() -> Result<(), GuardError> {
+        const ALLOW: u32 = 0x7fff0000;
+        const ERRNO_EPERM: u32 = 0x00050000 | libc::EPERM as u32;
+        // SAFETY: documented libseccomp API; null is checked before use.
+        let raw = unsafe { seccomp_init(ALLOW) };
+        if raw.is_null() { return Err(GuardError::FilterUnavailable); }
+        let ctx = Context(raw);
+        let required = ["socket","socketpair","connect","bind","listen","accept",
+            "accept4","sendto","recvfrom","sendmsg","recvmsg","sendmmsg","recvmmsg",
+            "shutdown","getsockname","getpeername","getsockopt","setsockopt",
+            "io_uring_setup","io_uring_enter","io_uring_register","pidfd_getfd","bpf",
+            "ptrace","process_vm_readv","process_vm_writev","setns","unshare",
+            "mount","umount2"];
+        let optional = ["socketcall","send","recv","open_tree","move_mount","fsopen",
+            "fsconfig","fsmount","fspick","mount_setattr"];
+        for (names, mandatory) in [(&required[..], true), (&optional[..], false)] {
+            for name in names {
+                let name = CString::new(*name).map_err(|_| GuardError::FilterUnavailable)?;
+                // SAFETY: valid NUL-terminated constant name and owned context.
+                let nr = unsafe { seccomp_syscall_resolve_name(name.as_ptr()) };
+                if nr == -1 {
+                    if mandatory { return Err(GuardError::FilterUnavailable); }
+                    continue;
+                }
+                // SAFETY: no argument predicates; null pointer with count zero.
+                if unsafe { seccomp_rule_add_array(ctx.0, ERRNO_EPERM, nr, 0, std::ptr::null()) } != 0 {
+                    return Err(GuardError::FilterUnavailable);
+                }
+            }
+        }
+        // SCMP_FLTATR_CTL_NNP=3, CTL_TSYNC=4. No partial/thread-only fallback.
+        // SAFETY: documented attribute IDs, valid context.
+        if unsafe { seccomp_attr_set(ctx.0, 3, 1) } != 0
+            || unsafe { seccomp_attr_set(ctx.0, 4, 1) } != 0
+            || unsafe { seccomp_load(ctx.0) } != 0 {
+            return Err(GuardError::FilterUnavailable);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_network_unknown_nested_and_escaped_mounts() {
+        let p = MountPolicy::parse("1 0 0:1 / / rw - ext4 mock rw\n\
+            2 1 0:2 / /mnt/remote rw - nfs4 mock rw\n\
+            3 2 0:3 / /mnt/remote/local rw - tmpfs mock rw\n\
+            4 1 0:4 / /mnt/cloud\\040folder rw - fuse.mock mock rw\n\
+            5 1 0:5 / /mnt/unknown rw - unknown mock rw\n\
+            6 1 0:6 / /mnt/usb rw - exfat mock rw\n").unwrap();
+        assert!(p.permits(Path::new("/mnt/usb/a.env")));
+        for path in ["/mnt/remote/a","/mnt/remote/local/a","/mnt/cloud folder/a",
+                     "/mnt/unknown/a","relative","/mnt/usb/../remote/a"] {
+            assert!(!p.permits(Path::new(path)));
+        }
+        assert!(MountPolicy::parse("invalid").is_err());
+    }
+}

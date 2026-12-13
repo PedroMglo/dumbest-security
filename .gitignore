@@ -16,3 +16,6 @@ __pycache__/
 reports/
 dist/
 build/
+
+# Rust local build output
+/target/
