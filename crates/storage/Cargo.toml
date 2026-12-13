@@ -28,3 +28,7 @@ required-features = ["postgres-synthetic"]
 
 [dev-dependencies]
 ds-discovery.workspace = true
+
+[[test]]
+name = "interruption"
+harness = false
