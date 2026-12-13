@@ -224,6 +224,16 @@ pub fn query(
                 limit: 100
             })?)
         }
+        "timeline" => {
+            let start = args.next()?.into_string().ok()?;
+            let end = args.next()?.into_string().ok()?;
+            let known = match args.next() {
+                None => None,
+                Some(flag) if flag == "--known-at" => Some(args.next()?.into_string().ok()?),
+                _ => return None,
+            };
+            json!(view.timeline(arg?, &start, &end, known.as_deref())?)
+        }
         "lineage" => {
             let at = match args.next() {
                 None => None,

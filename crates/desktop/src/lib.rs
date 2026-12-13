@@ -8,6 +8,7 @@ use egui::{Color32, RichText};
 pub enum View {
     Lineage,
     Impact,
+    Review,
 }
 
 /// The session cannot be replaced. Drop the whole view on a domain change.
@@ -19,6 +20,8 @@ pub struct Explorer<'a> {
     selected: Option<String>,
     view: View,
     at: String,
+    review: Option<ds_sdk::Review>,
+    review_at: String,
 }
 
 impl<'a> Explorer<'a> {
@@ -31,6 +34,8 @@ impl<'a> Explorer<'a> {
             selected: None,
             view: View::Lineage,
             at: String::new(),
+            review: None,
+            review_at: String::new(),
         }
     }
 
@@ -53,6 +58,78 @@ impl<'a> Explorer<'a> {
         }
         self.selected = Some(id.to_owned());
         true
+    }
+
+    pub fn set_view(&mut self, view: View) {
+        self.view = view;
+    }
+
+    /// The caller supplies the evaluation time. Do not retain stale results.
+    pub fn evaluate(&mut self, at: &str) -> bool {
+        self.review = None;
+        self.review_at.clear();
+        let Some(response) = self.session.review(at) else {
+            return false;
+        };
+        self.review_at.push_str(at);
+        self.review = Some(response.result);
+        true
+    }
+
+    fn show_review(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Review recorded evidence");
+        ui.small("All catalog items. Occurrences reflect snapshot membership. Missing links cannot establish safety.");
+        ui.horizontal(|ui| {
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.review_at)
+                        .hint_text("Evaluation time (RFC3339)")
+                        .char_limit(64),
+                )
+                .changed()
+            {
+                self.review = None;
+            }
+            if ui.button("Evaluate").clicked() {
+                self.review = self.session.review(&self.review_at).map(|r| r.result);
+            }
+        });
+        let Some(review) = &self.review else {
+            ui.label("Enter a valid timestamp and select Evaluate.");
+            return;
+        };
+        ui.label(format!(
+            "{}   •   {} of {} findings",
+            review.policy_version,
+            review.findings.len(),
+            review.total_findings
+        ));
+        if review.incomplete_source_coverage {
+            ui.colored_label(Color32::GOLD, "Partial coverage");
+        }
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for f in &review.findings {
+                ui.separator();
+                ui.label(format!("{:?}", f.rule));
+                ui.horizontal_wrapped(|ui| {
+                    for id in [&f.subject_id, &f.related_id].into_iter().flatten() {
+                        if ui.button(id).clicked() {
+                            self.selected = Some(id.clone());
+                            self.view = View::Lineage;
+                            self.at.clear();
+                        }
+                    }
+                });
+                for (id, confidence) in [
+                    (&f.relationship_id, f.confidence),
+                    (&f.consumer_relationship_id, f.consumer_confidence),
+                ] {
+                    if let (Some(id), Some(confidence)) = (id, confidence) {
+                        ui.small(format!("{id}  {confidence:?}"));
+                    }
+                }
+            }
+        });
     }
 
     pub fn show(&mut self, ctx: &egui::Context) {
@@ -165,8 +242,13 @@ impl<'a> Explorer<'a> {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.view, View::Lineage, "Lineage");
                 ui.selectable_value(&mut self.view, View::Impact, "Impact");
+                ui.selectable_value(&mut self.view, View::Review, "Review");
             });
             ui.separator();
+            if self.view == View::Review {
+                self.show_review(ui);
+                return;
+            }
             let Some(id) = self.selected.as_deref() else {
                 ui.heading("Select a catalog item");
                 return;
@@ -178,6 +260,7 @@ impl<'a> Explorer<'a> {
                 steps: 512,
             };
             let response = match self.view {
+                View::Review => return,
                 View::Impact => {
                     ui.label("Potential impact across all recorded evidence");
                     self.session.impact(id, limits)

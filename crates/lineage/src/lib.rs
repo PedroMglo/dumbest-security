@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod identity;
 pub mod plan;
 pub mod references;
+pub mod timeline;
 
 use chrono::{DateTime, FixedOffset};
 use ds_domain::graph::{timestamp, Confidence, GraphError, Node, Relation, ValidatedGraph};

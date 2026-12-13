@@ -3,6 +3,7 @@
 //! No path, storage handle, plugin, external transport or command capability.
 pub use ds_domain::graph::NodeKind;
 use ds_domain::graph::{Observation, ScanRun, ValidatedGraph, ValidationMode};
+pub use ds_governance::Review;
 use ds_isolation::OfflineGuard;
 pub use ds_lineage::{
     catalog::{Filter, Page},
@@ -72,6 +73,15 @@ impl<'a> Session<'a> {
         limits: Limits,
     ) -> Option<Response<QueryResult>> {
         Some(self.response(ds_lineage::neighborhood(self.graph, id, direction, at, limits).ok()?))
+    }
+    pub fn timeline(
+        &self,
+        id: &str,
+        start: &str,
+        end: &str,
+        known: Option<&str>,
+    ) -> Option<Response<ds_lineage::timeline::Timeline<'a>>> {
+        Some(self.response(ds_lineage::timeline::compare(self.graph, id, start, end, known).ok()?))
     }
     pub fn impact(&self, id: &str, limits: Limits) -> Option<Response<QueryResult>> {
         Some(self.response(ds_lineage::impact(self.graph, id, limits).ok()?))

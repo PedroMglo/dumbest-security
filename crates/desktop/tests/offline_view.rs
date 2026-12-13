@@ -23,20 +23,26 @@ fn main() {
         ] {
             assert!(!explorer.select(invalid));
         }
-        let output = ctx.run(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(960., 640.),
-                )),
-                ..Default::default()
-            },
-            |ctx| explorer.show(ctx),
-        );
-        assert!(output.platform_output.commands.is_empty());
-        assert!(!ctx
-            .tessellate(output.shapes, output.pixels_per_point)
-            .is_empty());
+        use ds_desktop::View;
+        assert!(!explorer.evaluate("invalid"));
+        assert!(explorer.evaluate("2026-01-02T00:00:00Z"));
+        for view in [View::Lineage, View::Impact, View::Review] {
+            explorer.set_view(view);
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(960., 640.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| explorer.show(ctx),
+            );
+            assert!(output.platform_output.commands.is_empty());
+            assert!(!ctx
+                .tessellate(output.shapes, output.pixels_per_point)
+                .is_empty());
+        }
     }
 }
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]

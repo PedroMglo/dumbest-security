@@ -871,3 +871,45 @@ fn bounded_idle_watch_emits_one_summary_and_no_path() {
         assert_eq!(cli(&args).status.code(), Some(1));
     }
 }
+
+#[test]
+fn timeline_knowledge_cutoff_and_review_evidence() {
+    let a = "2025-12-31T23:59:59Z";
+    let b = "2026-01-01T00:00:00Z";
+    let history = query(&["demo", "timeline", "asset.a", a, b]);
+    let items = history["result"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 5);
+    assert!(items
+        .iter()
+        .all(|i| i["transition"] == "began" && i["start_from_observation"] == true));
+    let earlier = query(&["demo", "timeline", "asset.a", a, b, "--known-at", a]);
+    assert_eq!(earlier["result"]["total"], 0);
+    for args in [
+        vec!["demo", "timeline", "asset.a", b, a],
+        vec!["demo", "timeline", "asset.a", a, b, "--known-at"],
+        vec![
+            "demo",
+            "timeline",
+            "asset.a",
+            a,
+            b,
+            "--known-at",
+            a,
+            "extra",
+        ],
+    ] {
+        assert!(!cli(&args).status.success());
+    }
+    let report = query(&["demo", "review", b]);
+    assert_eq!(report["result"]["policy_version"], "builtin.v2");
+    let findings = report["result"]["findings"].as_array().unwrap();
+    let rotation = findings
+        .iter()
+        .find(|f| f["rule"] == "rotation_with_recorded_occurrence")
+        .unwrap();
+    assert_eq!(rotation["observation_ids"][0], "obs.2");
+    assert_eq!(rotation["related_id"], "occ.copy");
+    assert!(!findings
+        .iter()
+        .any(|f| f["rule"] == "rotation_with_recorded_consumer"));
+}

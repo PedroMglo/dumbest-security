@@ -1,0 +1,164 @@
+//! Two time axes for recorded assertions. Absence of a valid_from cannot
+//! justify projecting a fact earlier than its first observation.
+use super::{QueryError, ValidatedGraph};
+use ds_domain::graph::{timestamp, Node, Relationship};
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Transition {
+    PresentAtBoth,
+    Began,
+    Ended,
+    Transient,
+}
+
+#[derive(Serialize)]
+pub struct Item<'a> {
+    pub assertion: &'a Relationship,
+    pub transition: Transition,
+    pub effective_start: &'a str,
+    pub start_from_observation: bool,
+    pub learned_after_start: bool,
+}
+#[derive(Serialize)]
+pub struct Timeline<'a> {
+    pub items: Vec<Item<'a>>,
+    pub total: usize,
+    pub truncated: bool,
+    pub incomplete_source_coverage: bool,
+    pub snapshot_membership_only: bool,
+    pub absence_is_not_proof: bool,
+}
+
+/// Include the selected node and its explicitly linked versions and
+/// occurrences. These structural links are snapshot context, not dated events.
+pub fn compare<'a>(
+    g: &'a ValidatedGraph,
+    id: &str,
+    start: &str,
+    end: &str,
+    known_at: Option<&str>,
+) -> Result<Timeline<'a>, QueryError> {
+    let time = |v: &str| timestamp(v).map_err(|_| QueryError::InvalidTime);
+    let known = time(known_at.unwrap_or(end))?;
+    let (a, b) = (time(start)?, time(end)?);
+    if a >= b {
+        return Err(QueryError::InvalidTime);
+    }
+    let root = g.node(id).ok_or(QueryError::UnknownRoot)?;
+    let member = |key: &str| {
+        if key == id {
+            return true;
+        }
+        let version = match g.node(key) {
+            Some(Node::Occurrence {
+                version_id: Some(v),
+                ..
+            }) => v.as_str(),
+            Some(Node::Version { .. }) => key,
+            _ => return false,
+        };
+        match root {
+            Node::Asset { .. } => {
+                matches!(g.node(version),Some(Node::Version{asset_id,..}) if asset_id==id)
+            }
+            Node::Version { .. } => version == id,
+            _ => false,
+        }
+    };
+    let mut changes = Vec::new();
+    for r in &g.graph().relationships {
+        if !(member(&r.from_id) || member(&r.to_id)) {
+            continue;
+        }
+        let observed = time(&r.observed_at)?;
+        if observed > known {
+            continue;
+        }
+        let effective_start = r.valid_from.as_deref().unwrap_or(&r.observed_at);
+        let from = time(effective_start)?;
+        let to = r.valid_to.as_deref().map(time).transpose()?;
+        // Never invent an interval for a record observed after an already
+        // expired end with no recorded start.
+        if from > b || to.is_some_and(|t| t <= a || t <= from) {
+            continue;
+        }
+        let transition = match (from <= a, to.is_none_or(|t| t > b)) {
+            (true, true) => Transition::PresentAtBoth,
+            (true, false) => Transition::Ended,
+            (false, true) => Transition::Began,
+            (false, false) => Transition::Transient,
+        };
+        changes.push((
+            from,
+            Item {
+                assertion: r,
+                transition,
+                effective_start,
+                start_from_observation: r.valid_from.is_none(),
+                learned_after_start: observed > a,
+            },
+        ));
+    }
+    changes.sort_by(|(t, x), (u, y)| t.cmp(u).then_with(|| x.assertion.id.cmp(&y.assertion.id)));
+    let total = changes.len();
+    Ok(Timeline {
+        items: changes.into_iter().take(100).map(|(_, x)| x).collect(),
+        total,
+        truncated: total > 100,
+        incomplete_source_coverage: g.has_incomplete_coverage(),
+        snapshot_membership_only: true,
+        absence_is_not_proof: true,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ds_domain::graph::{decode, validate, ValidationMode};
+    #[test]
+    fn distinguishes_late_evidence_from_effective_time_and_exclusive_end() {
+        let g = decode(
+            include_bytes!("../../../fixtures/graph-v1.json"),
+            "domain.synthetic",
+            ValidationMode::Synthetic,
+        )
+        .unwrap();
+        let mut raw = g.graph().clone();
+        let edge = raw
+            .relationships
+            .iter_mut()
+            .find(|r| r.id == "rel.4")
+            .unwrap();
+        edge.valid_from = Some("2025-11-15T00:00:00Z".into());
+        edge.valid_to = Some("2025-12-01T00:00:00Z".into());
+        let g = validate(raw, g.domain(), g.mode()).unwrap();
+        let (early, mid, end, known) = (
+            "2025-11-01T00:00:00Z",
+            "2025-11-20T00:00:00Z",
+            "2025-12-01T00:00:00Z",
+            "2026-01-02T00:00:00Z",
+        );
+        assert!(compare(&g, "asset.a", early, end, None)
+            .unwrap()
+            .items
+            .is_empty());
+        let history = compare(&g, "asset.a", early, end, Some(known)).unwrap();
+        assert_eq!(history.total, 1);
+        assert!(history.items[0].learned_after_start);
+        assert_eq!(history.items[0].transition, Transition::Transient);
+        assert_eq!(
+            compare(&g, "v.a2", mid, end, Some(known)).unwrap().items[0].transition,
+            Transition::Ended
+        );
+        assert!(compare(&g, "v.b1", early, end, Some(known))
+            .unwrap()
+            .items
+            .is_empty());
+        assert_eq!(
+            compare(&g, "asset.a", mid, early, None).err(),
+            Some(QueryError::InvalidTime)
+        );
+    }
+}
