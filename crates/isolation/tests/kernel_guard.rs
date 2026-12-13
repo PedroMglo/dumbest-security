@@ -130,6 +130,17 @@ fn main() {
     assert_eq!(unsafe { libc::raise(libc::SIGINT) }, 0);
     assert!(flag.load(std::sync::atomic::Ordering::Relaxed));
     guard.restrict_to_memory().unwrap();
+    // Test the actual syscall, not a libc zero-length shortcut or vDSO.
+    let mut byte = 0u8;
+    // SAFETY: one writable byte, flags zero.
+    assert_eq!(
+        unsafe { libc::syscall(libc::SYS_getrandom, &mut byte, 1usize, 0u32) },
+        -1
+    );
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::EPERM)
+    );
     probe();
     assert_eq!(
         std::fs::File::open(".").unwrap_err().raw_os_error(),

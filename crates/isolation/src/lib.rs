@@ -146,6 +146,9 @@ impl OfflineGuard {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     pub fn restrict_to_memory(self) -> Result<MemoryGuard, GuardError> {
         linux::bound_worker()?;
+        // Seed the standard library per-thread hash state before sealing.
+        // Parsers create maps only after the filter denies getrandom and all IO.
+        let _seed = std::collections::hash_map::RandomState::new();
         linux::memory_only()?;
         Ok(MemoryGuard(std::marker::PhantomData))
     }

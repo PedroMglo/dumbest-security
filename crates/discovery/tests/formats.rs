@@ -37,6 +37,24 @@ fn main() {
         (b"\xff", Opaque, false),
         (b"\0token=synthetic", Opaque, false),
         (b"unknown", OtherText, false),
+        (b"service:\n  - token: SYNTHETIC-CANARY", Yaml, true),
+        (b"---\nitems: [secret, token, password]\n", Yaml, false),
+        (b"token: disabled\ntoken: synthetic", Malformed, false),
+        (b"a: &ref {secret: synthetic}\nb: *ref", Malformed, false),
+        (b"token: !custom synthetic", Malformed, false),
+        (b"token: synthetic\n---\nname: test", Malformed, false),
+        (b"token: x\n<<: {name: test}", Malformed, false),
+        (b"token: x\nbroken: [", Malformed, false),
+        (
+            b"[[clients]]\naccess_token = 'SYNTHETIC-CANARY'",
+            Toml,
+            true,
+        ),
+        (b"service.nested = {password = 'placeholder'}", Toml, true),
+        (b"[service]\nnote='token'\n", Toml, false),
+        (b"[service]\ntoken=1\ntoken=2", Malformed, false),
+        (b"export TOKEN='synthetic'", AssignmentText, true),
+        (b"api_key: synthetic", Yaml, true),
         (&[b'a'; MAX_INPUT + 1], Limit, false),
     ];
     let deep = format!("{}0{}", "[".repeat(17), "]".repeat(17));
@@ -49,11 +67,17 @@ fn main() {
             .join(",")
     );
     let key = format!(r#"{{"{}":1}}"#, "k".repeat(257));
+    let deep_yaml = format!("example: {}0{}", "[".repeat(18), "]".repeat(18));
+    let wide_yaml = format!("array: [{}0]", "0,".repeat(256));
+    let deep_toml = format!("{}token = true", "key.".repeat(17));
+    let wide_toml = format!("items = [{}0]", "0,".repeat(256));
     let guard = ds_isolation::OfflineGuard::enter()
         .unwrap()
         .restrict_to_memory()
         .unwrap();
-    for data in [deep, wide, map, key] {
+    for data in [
+        deep, wide, map, key, deep_yaml, wide_yaml, deep_toml, wide_toml,
+    ] {
         assert_eq!(classify(&guard, data.as_bytes()).format, Malformed);
     }
     for &(input, format, potential_credential_field) in cases {

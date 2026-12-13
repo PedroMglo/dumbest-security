@@ -11,6 +11,8 @@ ds-isolation.workspace = true
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml = { version = "1", default-features = false, features = ["std","parse","serde"] }
+yaml-rust2 = { version = "0.13.2", default-features = false }
 
 [lints]
 workspace = true

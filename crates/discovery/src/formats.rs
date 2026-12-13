@@ -6,7 +6,9 @@ use ds_isolation::MemoryGuard;
 use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::fmt;
 
-pub const RULE_VERSION: u32 = 2;
+mod structured;
+
+pub const RULE_VERSION: u32 = 3;
 pub const MAX_INPUT: usize = 8192;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +22,8 @@ pub enum Format {
     OpenPgpArmor,
     JsonObject,
     JsonArray,
+    Yaml,
+    Toml,
     AssignmentText,
     OtherText,
     Opaque,
@@ -36,13 +40,13 @@ pub struct Hint {
 }
 
 fn field(key: &str) -> bool {
-    ["password", "token", "api_key", "secret"]
+    ["password", "token", "api_key", "secret", "access_token"]
         .iter()
         .any(|label| key.eq_ignore_ascii_case(label))
 }
 
 // Use streaming deserialization. Keep only the keys of active maps for
-// duplicate detection. Never build a value tree or evaluate field values.
+// duplicate detection. Never export a value tree or evaluate field values.
 #[derive(Clone, Copy)]
 struct Labels(u8);
 impl<'de> DeserializeSeed<'de> for Labels {
@@ -57,7 +61,7 @@ impl<'de> DeserializeSeed<'de> for Labels {
 impl<'de> Visitor<'de> for Labels {
     type Value = bool;
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("bounded JSON")
+        f.write_str("bounded configuration")
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
         let mut keys = std::collections::BTreeSet::new();
@@ -144,6 +148,9 @@ pub fn classify(_guard: &MemoryGuard, input: &[u8]) -> Hint {
             return only(OpenPgpArmor)
         }
         _ => {}
+    }
+    if let Some(hint) = structured::detect(text) {
+        return hint;
     }
     if text.starts_with(['{', '[']) {
         let mut de = serde_json::Deserializer::from_str(text);
