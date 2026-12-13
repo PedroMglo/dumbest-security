@@ -8,7 +8,7 @@ ADR-007 adds a separate, optional PostgreSQL persistence trust boundary. Discove
 
 User selects authorized local paths or offline provider snapshots -> read-only collector -> local metadata observation -> validation/redaction -> local catalog -> local queries; no automatic exports. File contents, unlocked vault entries and provider credentials (when supported) stay inside an isolated source adapter. Future collectors must never forward raw secret values, private keys or source excerpts. All processing remains local; no network calls, telemetry or remote providers. A separate correlation key, if introduced, must be scoped and protected independently. Equality fingerprints and catalog metadata are also sensitive.
 
-Personal and work domains require separately configured authorization, storage and correlation keys; no cross-domain queries by default. No root scan or vault unlock as an implicit action. The only connection in this draft is a [separate coverage worker](postgres.md) opening one pinned, same-UID PostgreSQL Unix socket. Clipboard and process-memory capture, automatic rotations and deletion remain outside scope.
+Personal and work domains require separately configured authorization, storage and correlation keys; no cross-domain queries by default. No root scan or vault unlock as an implicit action. The only connection in this draft is a [separate persistence worker](postgres.md) opening one pinned, same-UID PostgreSQL Unix socket. It accepts coverage summaries or bounded synthetic scan projections with allowlisted profile labels and numeric timestamps. Times, ordering and counts are sensitive. Reject untrusted producers and output destinations. No arbitrary graph, path, protected location tag or review annotation belongs in this channel. Clipboard and process-memory capture, automatic rotations and deletion remain outside scope.
 
 | Threat | Control / gate | Residual risk |
 | --- | --- | --- |
@@ -22,6 +22,8 @@ Personal and work domains require separately configured authorization, storage a
 | Denial of service | Scanner budgets, cancellation, bounded reports. Sealed format and PostgreSQL workers have hard CPU, address space and alarm limits | Blocking filesystem calls may exceed cooperative deadline |
 
 The scanner performs no content access. A mandatory Linux seccomp guard blocks socket calls and selected alternate paths before scan or plan. It rejects inherited sockets, unsupported hosts and unavailable enforcement; mount-type checks reject known remote/unknown paths. This is defense in depth, not a complete OS sandbox or a proof that a local filesystem has no remote backing. A process compromised under the same OS identity is outside its guarantees. The current CLI outputs metadata to local stdout; do not redirect into a public report or CI artifact.
+
+At startup, regular standard streams must refer to an allowed mount and match a fresh O_PATH lookup of the procfs name by mount, device and inode. Anonymous pipes and terminals still require trusted launchers. A launcher could forward output or redirect it after the check. The checks cannot establish authorization to disclose metadata. The computation-only filter blocks file and stream I/O. The PostgreSQL worker requires its own tightly scoped I/O.
 
 ## Release/security gates
 

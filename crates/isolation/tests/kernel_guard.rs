@@ -47,10 +47,25 @@ fn probe() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn main() {
     use ds_isolation::OfflineGuard;
+    match std::env::args().nth(1).as_deref() {
+        Some("--accept-stdio") => {
+            OfflineGuard::enter().unwrap();
+            return;
+        }
+        Some("--reject-stdio") => {
+            assert!(matches!(
+                OfflineGuard::enter(),
+                Err(ds_isolation::GuardError::StartupDescriptors)
+            ));
+            return;
+        }
+        _ => {}
+    }
     if std::env::args().any(|x| x == "--child") {
         probe();
         return;
     }
+    check_inherited_stdio();
     {
         let _sock = std::os::unix::net::UnixDatagram::unbound().expect("synthetic local socket");
         assert!(
@@ -75,6 +90,11 @@ fn main() {
     let before = filters();
     let guard = OfflineGuard::enter().expect("mandatory isolation must be available");
     assert_eq!(filters(), before + 1);
+    // SAFETY: query numeric properties of the current process only.
+    unsafe {
+        assert_eq!(libc::prctl(libc::PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0), 1);
+        assert_eq!(libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0), 0);
+    }
     probe();
     // std::process::Command may itself need socketpair on Linux. Use a
     // minimal fork/exec probe with prepared C strings; no endpoint is contacted.
@@ -151,9 +171,75 @@ fn main() {
         std::io::Error::last_os_error().raw_os_error(),
         Some(libc::EPERM)
     );
+    // The filter must reject even an anonymous mapping and an invalid
+    // read descriptor before attempting to interpret either.
+    // SAFETY: non-fixed private mapping, no file. The probe never dereferences it.
+    assert_eq!(
+        unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                4096,
+                libc::PROT_NONE,
+                libc::MAP_ANONYMOUS | libc::MAP_PRIVATE,
+                -1,
+                0,
+            )
+        },
+        libc::MAP_FAILED
+    );
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::EPERM)
+    );
+    // SAFETY: one writable byte, descriptor intentionally invalid.
+    assert_eq!(
+        unsafe { libc::read(-1, (&mut byte as *mut u8).cast(), 1) },
+        -1
+    );
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::EPERM)
+    );
     assert!(OfflineGuard::enter().is_err());
 }
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
 fn main() {
     assert!(ds_isolation::OfflineGuard::enter().is_err());
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn check_inherited_stdio() {
+    use std::{
+        fs::{self, File},
+        os::{fd::OwnedFd, unix::fs::DirBuilderExt},
+        process::{Command, Stdio},
+    };
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe
+        .parent()
+        .unwrap()
+        .join(format!("ds-inherited-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let output = dir.join("report");
+    let probe = |out: Stdio, expected: &str| {
+        let result = Command::new(&exe)
+            .env_clear()
+            .arg(expected)
+            .stdin(Stdio::null())
+            .stdout(out)
+            .status()
+            .unwrap();
+        assert!(result.success());
+    };
+    let file = File::create_new(&output).unwrap();
+    probe(file.try_clone().unwrap().into(), "--accept-stdio");
+    fs::remove_file(&output).unwrap();
+    // procfs marks a detached target with this suffix. A different live file
+    // can occupy that exact name. Checking only the path would accept it.
+    File::create_new(dir.join("report (deleted)")).unwrap();
+    File::create_new(&output).unwrap();
+    probe(file.into(), "--reject-stdio");
+    let socket: OwnedFd = std::os::unix::net::UnixDatagram::unbound().unwrap().into();
+    probe(socket.into(), "--reject-stdio");
+    fs::remove_dir_all(dir).unwrap();
 }

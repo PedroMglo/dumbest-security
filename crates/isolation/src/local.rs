@@ -32,35 +32,50 @@ pub fn cancellation_flag() -> Result<&'static AtomicBool, GuardError> {
 
 impl MountPolicy {
     fn check_mount(&self, file: &File, path: &Path) -> io::Result<()> {
+        self.check_mount_id(Self::descriptor_info(file.as_raw_fd())?.stx_mnt_id, path)
+    }
+
+    pub(super) fn check_mount_id(&self, id: u64, path: &Path) -> io::Result<()> {
         let expected = path
             .ancestors()
             .find_map(|p| self.allowed.get(p))
             .copied()
             .flatten();
-        // SAFETY: statx initializes a kernel ABI output buffer for this live FD.
+        if expected != Some(id) {
+            return Err(io::Error::from_raw_os_error(libc::EXDEV));
+        }
+        Ok(())
+    }
+
+    /// Attribute lookup on the descriptor itself. Avoid synchronizing a
+    /// potentially foreign inherited descriptor with its backing store.
+    pub(super) fn descriptor_info(fd: i32) -> io::Result<libc::statx> {
+        let mask = libc::STATX_MNT_ID | libc::STATX_TYPE | libc::STATX_INO;
+        // SAFETY: statx initializes a kernel ABI output buffer. An already
+        // closed directory-iterator descriptor yields EBADF.
         let mut info: libc::statx = unsafe { std::mem::zeroed() };
         if unsafe {
             libc::statx(
-                file.as_raw_fd(),
+                fd,
                 c"".as_ptr(),
-                libc::AT_EMPTY_PATH | libc::AT_NO_AUTOMOUNT,
-                libc::STATX_MNT_ID,
+                libc::AT_EMPTY_PATH | libc::AT_NO_AUTOMOUNT | libc::AT_STATX_DONT_SYNC,
+                mask,
                 &mut info,
             )
         } != 0
         {
             return Err(io::Error::last_os_error());
         }
-        if info.stx_mask & libc::STATX_MNT_ID == 0 || expected != Some(info.stx_mnt_id) {
+        if info.stx_mask & mask != mask {
             return Err(io::Error::from_raw_os_error(libc::EXDEV));
         }
-        Ok(())
+        Ok(info)
     }
 }
 
 impl MountPolicy {
     /// Resolve a normalized absolute scope. O_PATH never opens file data.
-    fn target(&self, path: &Path) -> io::Result<File> {
+    pub(super) fn target(&self, path: &Path) -> io::Result<File> {
         if !self.permits(path) || path == Path::new("/") {
             return Err(io::ErrorKind::PermissionDenied.into());
         }

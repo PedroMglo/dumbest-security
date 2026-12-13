@@ -163,7 +163,7 @@ mod linux {
     use std::{
         ffi::{c_void, CString},
         fs,
-        os::unix::fs::FileTypeExt,
+        os::fd::AsRawFd,
     };
 
     // Narrow binding to the installed, reviewed libseccomp C ABI. No custom
@@ -255,27 +255,42 @@ mod linux {
             descriptors.push((n, path));
         }
         for (n, path) in descriptors {
-            let meta = match fs::metadata(&path) {
-                Ok(m) => m,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            let fd = i32::try_from(n).map_err(|_| GuardError::StartupDescriptors)?;
+            let info = match MountPolicy::descriptor_info(fd) {
+                Ok(info) => info,
+                Err(e) if e.raw_os_error() == Some(libc::EBADF) && fd > 2 => continue,
                 Err(_) => return Err(GuardError::StartupDescriptors),
             };
-            let kind = meta.file_type();
-            if kind.is_socket() || kind.is_dir() || n > 2 {
+            if fd > 2 {
                 return Err(GuardError::StartupDescriptors);
             }
-            if kind.is_file() {
-                let target = fs::read_link(path).map_err(err)?;
-                if !policy.permits(&target) {
+            let target = fs::read_link(path).map_err(err)?;
+            let kind = u32::from(info.stx_mode) & libc::S_IFMT;
+            if kind == libc::S_IFREG {
+                // Refuse detached files, renamed ancestors that cross the
+                // mount policy and procfs names that no longer resolve to
+                // this exact inode. The lookup is O_PATH only.
+                policy
+                    .check_mount_id(info.stx_mnt_id, &target)
+                    .map_err(err)?;
+                let pinned = policy.target(&target).map_err(err)?;
+                let current = MountPolicy::descriptor_info(pinned.as_raw_fd()).map_err(err)?;
+                if (
+                    current.stx_dev_major,
+                    current.stx_dev_minor,
+                    current.stx_ino,
+                ) != (info.stx_dev_major, info.stx_dev_minor, info.stx_ino)
+                {
                     return Err(GuardError::StartupDescriptors);
                 }
             } else {
-                let target = fs::read_link(path).map_err(err)?;
-                let anonymous_pipe =
-                    kind.is_fifo() && target.as_os_str().as_encoded_bytes().starts_with(b"pipe:[");
+                let anonymous_pipe = kind == libc::S_IFIFO
+                    && target.as_os_str().as_encoded_bytes().starts_with(b"pipe:[");
                 // SAFETY: existing standard descriptor, isatty only queries it.
-                let terminal = kind.is_char_device() && unsafe { libc::isatty(n as i32) } == 1;
-                let null = kind.is_char_device() && target == Path::new("/dev/null");
+                let terminal = kind == libc::S_IFCHR && unsafe { libc::isatty(fd) } == 1;
+                let null = kind == libc::S_IFCHR
+                    && target == Path::new("/dev/null")
+                    && (info.stx_rdev_major, info.stx_rdev_minor) == (1, 3);
                 if !(anonymous_pipe || terminal || null) {
                     return Err(GuardError::StartupDescriptors);
                 }
