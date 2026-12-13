@@ -92,3 +92,119 @@ fn profiles_are_visible_without_scanning() {
         .iter()
         .any(|p| p["id"] == "keepass"));
 }
+
+use ds_domain::{ScanReport, SkipReason};
+use std::path::Path;
+fn run(args: &[&str], paths: &[&Path]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_dumbest-security"))
+        .arg("scan")
+        .args(args)
+        .args(paths)
+        .output()
+        .unwrap()
+}
+fn report(args: &[&str], paths: &[&Path]) -> ScanReport {
+    let output = run(args, paths);
+    let r: ScanReport = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(r.structurally_valid() && output.stderr.is_empty());
+    assert_eq!(
+        output.status.code(),
+        Some(if r.complete_within_requested_scope {
+            0
+        } else {
+            2
+        })
+    );
+    r
+}
+
+#[test]
+fn explicit_files_hardlinks_plans_and_overlapping_scopes() {
+    let f = Fixture::new();
+    let a = f.0.join("a.crt");
+    let b = f.0.join("b.crt");
+    fs::write(&a, b"synthetic").unwrap();
+    fs::hard_link(&a, &b).unwrap();
+    let one = report(&[], &[&a, &a]);
+    assert_eq!(one.visited, 1);
+    assert_eq!(
+        one.candidates[0].kind,
+        ds_domain::CandidateKind::CertificateCandidate
+    );
+    let both = report(&[], &[&f.0, &a]);
+    assert_eq!(both.candidates.len(), 2);
+    assert_eq!(both.regular_file_visits, 3);
+    assert!(both
+        .candidates
+        .iter()
+        .all(|c| c.evidence == ds_domain::Evidence::FilenameOnly));
+    let plan = run(&["--plan"], &[&a, &b]);
+    assert!(plan.status.success());
+    assert_eq!(plan.stdout, run(&["--plan"], &[&b, &a, &a]).stdout);
+}
+
+#[test]
+fn special_files_symlink_ancestors_and_nonrecursive_limits() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+    let f = Fixture::new();
+    let sub = f.0.join("sub");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join(".env"), b"synthetic").unwrap();
+    symlink(&sub, f.0.join("link")).unwrap();
+    let fifo = std::ffi::CString::new(f.0.join("pipe.env").as_os_str().as_bytes()).unwrap();
+    // SAFETY: a private synthetic directory and a NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let r = report(&["--no-recursive"], &[&f.0, &f.0.join("link/.env")]);
+    for reason in [
+        SkipReason::NonrecursiveDirectory,
+        SkipReason::SpecialFile,
+        SkipReason::Symlink,
+        SkipReason::InaccessibleOrChanged,
+    ] {
+        assert_eq!(r.skipped[&reason], 1);
+    }
+    assert!(r.candidates.is_empty());
+    assert_eq!(
+        report(&["--max-depth", "0"], &[&f.0]).skipped[&SkipReason::DepthLimit],
+        1
+    );
+}
+
+#[test]
+fn empty_scope_denied_missing_and_invalid_budget() {
+    let f = Fixture::new();
+    let r = report(
+        &[],
+        &[
+            Path::new("/"),
+            Path::new("/proc"),
+            Path::new(""),
+            &f.0.join("missing"),
+        ],
+    );
+    assert_eq!(r.skipped[&SkipReason::DeniedPath], 3);
+    assert_eq!(r.skipped[&SkipReason::InaccessibleOrChanged], 1);
+    assert!(r.candidates.is_empty());
+    assert_eq!(run(&["--max-entries", "0"], &[&f.0]).status.code(), Some(1));
+    assert_eq!(run(&[], &[]).status.code(), Some(1));
+}
+
+#[test]
+fn permission_denial_is_partial_and_redacted() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let dir = f.0.join("inaccessible");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join(".env"), b"synthetic").unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+    let output = run(&[], &[&dir]);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "run tests as an unprivileged user"
+    );
+    let r: ScanReport = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(r.candidates.is_empty() && output.stderr.is_empty());
+    assert_eq!(r.skipped[&SkipReason::InaccessibleOrChanged], 1);
+}

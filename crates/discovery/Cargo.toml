@@ -13,3 +13,11 @@ serde.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "scope"
+harness = false
+
+[[bench]]
+name = "inventory"
+harness = false

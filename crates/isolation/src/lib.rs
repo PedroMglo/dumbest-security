@@ -15,7 +15,7 @@ pub enum GuardError {
 
 #[derive(Debug)]
 pub struct MountPolicy {
-    allowed: BTreeMap<PathBuf, bool>,
+    allowed: BTreeMap<PathBuf, Option<u64>>,
 }
 
 const LOCAL_FS: &[&str] = &[
@@ -53,24 +53,23 @@ impl MountPolicy {
         let mut allowed = BTreeMap::new();
         for line in raw.lines() {
             let (before, after) = line.split_once(" - ").ok_or(GuardError::MountPolicy)?;
-            let point = decode_mount_path(
-                before
-                    .split_whitespace()
-                    .nth(4)
-                    .ok_or(GuardError::MountPolicy)?,
-            )?;
-            let ty = after
-                .split_whitespace()
+            let id = before
+                .split(' ')
                 .next()
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|v| *v > 0)
                 .ok_or(GuardError::MountPolicy)?;
+            let point =
+                decode_mount_path(before.split(' ').nth(4).ok_or(GuardError::MountPolicy)?)?;
+            let ty = after.split(' ').next().ok_or(GuardError::MountPolicy)?;
             if !point.is_absolute() {
                 return Err(GuardError::MountPolicy);
             }
             let local = LOCAL_FS.contains(&ty);
             allowed
                 .entry(point)
-                .and_modify(|v| *v = *v && local)
-                .or_insert(local);
+                .and_modify(|v| *v = None) // Ambiguous overmount, even on one device.
+                .or_insert(local.then_some(id));
         }
         if !allowed.contains_key(Path::new("/")) {
             return Err(GuardError::MountPolicy);
@@ -87,12 +86,18 @@ impl MountPolicy {
         use std::path::Component;
         path.is_absolute()
             && !path.components().any(|c| c == Component::ParentDir)
-            && self.allowed.get(Path::new("/")) == Some(&true)
-            && path
-                .ancestors()
-                .all(|p| self.allowed.get(p) != Some(&false))
+            && self
+                .allowed
+                .get(Path::new("/"))
+                .is_some_and(Option::is_some)
+            && path.ancestors().all(|p| self.allowed.get(p) != Some(&None))
     }
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod local;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use local::cancellation_flag;
 
 /// Capability token: discovery cannot construct a guard without installing
 /// the kernel filter. Keep it in the dedicated scanner process.
@@ -107,6 +112,11 @@ impl OfflineGuard {
             let mounts = MountPolicy::current()?;
             linux::check_startup(&mounts)?;
             linux::install()?;
+            // No process dumps of sensitive metadata. Never silently lose this control.
+            // SAFETY: PR_SET_DUMPABLE takes a scalar, no pointers.
+            if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+                return Err(GuardError::FilterUnavailable);
+            }
             Ok(Self {
                 mounts,
                 _not_send: std::marker::PhantomData,
@@ -116,6 +126,12 @@ impl OfflineGuard {
         {
             Err(GuardError::UnsupportedPlatform)
         }
+    }
+    /// Irreversible second filter for a dedicated computation worker with
+    /// its entire input already in memory. No file, IPC or process creation.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn restrict_to_memory(self) -> Result<(), GuardError> {
+        linux::memory_only()
     }
     pub fn mounts(&self) -> &MountPolicy {
         &self.mounts
@@ -181,10 +197,10 @@ mod linux {
                 Err(_) => return Err(GuardError::StartupDescriptors),
             };
             let kind = meta.file_type();
-            if kind.is_socket() || n > 2 {
+            if kind.is_socket() || kind.is_dir() || n > 2 {
                 return Err(GuardError::StartupDescriptors);
             }
-            if kind.is_file() || kind.is_dir() {
+            if kind.is_file() {
                 let target = fs::read_link(path).map_err(err)?;
                 if !policy.permits(&target) {
                     return Err(GuardError::StartupDescriptors);
@@ -196,15 +212,28 @@ mod linux {
         Ok(())
     }
 
+    const ALLOW: u32 = 0x7fff0000;
+    const ERRNO_EPERM: u32 = 0x00050000 | libc::EPERM as u32;
+
+    pub(super) fn memory_only() -> Result<(), GuardError> {
+        // No mmap of inherited files, open, read, write, ioctl or exec.
+        filter(
+            ERRNO_EPERM,
+            ALLOW,
+            &[
+                "brk",
+                "munmap",
+                "madvise",
+                "futex",
+                "rt_sigreturn",
+                "exit",
+                "exit_group",
+            ],
+            &[],
+        )
+    }
+
     pub(super) fn install() -> Result<(), GuardError> {
-        const ALLOW: u32 = 0x7fff0000;
-        const ERRNO_EPERM: u32 = 0x00050000 | libc::EPERM as u32;
-        // SAFETY: documented libseccomp API; null is checked before use.
-        let raw = unsafe { seccomp_init(ALLOW) };
-        if raw.is_null() {
-            return Err(GuardError::FilterUnavailable);
-        }
-        let ctx = Context(raw);
         let required = [
             "socket",
             "socketpair",
@@ -236,11 +265,14 @@ mod linux {
             "unshare",
             "mount",
             "umount2",
-        ];
-        let optional = [
-            "socketcall",
-            "send",
-            "recv",
+            "open_by_handle_at",
+            "name_to_handle_at",
+            "userfaultfd",
+            "keyctl",
+            "request_key",
+            "add_key",
+            "perf_event_open",
+            "pidfd_open",
             "open_tree",
             "move_mount",
             "fsopen",
@@ -249,7 +281,31 @@ mod linux {
             "fspick",
             "mount_setattr",
         ];
-        for (names, mandatory) in [(&required[..], true), (&optional[..], false)] {
+        let optional = ["socketcall", "send", "recv"];
+        filter(ALLOW, ERRNO_EPERM, &required, &optional)
+    }
+
+    #[test]
+    fn unavailable_required_rule_fails_closed() {
+        assert_eq!(
+            filter(ALLOW, ERRNO_EPERM, &["ds_missing_synthetic_syscall"], &[]),
+            Err(GuardError::FilterUnavailable)
+        );
+    }
+
+    fn filter(
+        default: u32,
+        action: u32,
+        required: &[&str],
+        optional: &[&str],
+    ) -> Result<(), GuardError> {
+        // SAFETY: documented libseccomp API, null checked before use.
+        let raw = unsafe { seccomp_init(default) };
+        if raw.is_null() {
+            return Err(GuardError::FilterUnavailable);
+        }
+        let ctx = Context(raw);
+        for (names, mandatory) in [(required, true), (optional, false)] {
             for name in names {
                 let name = CString::new(*name).map_err(|_| GuardError::FilterUnavailable)?;
                 // SAFETY: valid NUL-terminated constant name and owned context.
@@ -261,9 +317,7 @@ mod linux {
                     continue;
                 }
                 // SAFETY: no argument predicates; null pointer with count zero.
-                if unsafe { seccomp_rule_add_array(ctx.0, ERRNO_EPERM, nr, 0, std::ptr::null()) }
-                    != 0
-                {
+                if unsafe { seccomp_rule_add_array(ctx.0, action, nr, 0, std::ptr::null()) } != 0 {
                     return Err(GuardError::FilterUnavailable);
                 }
             }

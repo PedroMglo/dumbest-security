@@ -3,7 +3,7 @@
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn main() -> std::process::ExitCode {
     use ds_discovery::{denied, normalize, Limits};
-    use std::{path::PathBuf, sync::atomic::AtomicBool, time::Duration};
+    use std::{path::PathBuf, time::Duration};
     let error = |message: &'static str| {
         eprintln!("{}", serde_json::json!({"error":message}));
         std::process::ExitCode::FAILURE
@@ -57,8 +57,13 @@ fn main() -> std::process::ExitCode {
                 None => return error("invalid_limits"),
             },
             Some("--max-seconds") => {
-                match args.next().and_then(|x| x.to_str()?.parse::<u64>().ok()) {
-                    Some(n) => limits.time = Duration::from_secs(n),
+                match args.next().and_then(|x| {
+                    x.to_str()?
+                        .parse::<f64>()
+                        .ok()
+                        .and_then(|v| Duration::try_from_secs_f64(v).ok())
+                }) {
+                    Some(n) => limits.time = n,
                     None => return error("invalid_limits"),
                 }
             }
@@ -77,6 +82,11 @@ fn main() -> std::process::ExitCode {
             return error("invalid_working_directory");
         };
         use std::os::unix::ffi::OsStrExt;
+        targets.sort_by_cached_key(|t| normalize(t, &cwd).unwrap_or_else(|| t.clone()));
+        targets.dedup_by(|a, b| {
+            normalize(a, &cwd).unwrap_or_else(|| a.clone())
+                == normalize(b, &cwd).unwrap_or_else(|| b.clone())
+        });
         let records: Vec<_> = targets.iter().map(|t| {
             let path = normalize(t,&cwd);
             serde_json::json!({
@@ -88,12 +98,14 @@ fn main() -> std::process::ExitCode {
             "{}",
             serde_json::json!({"mode":"plan","recursive":recursive,
             "max_entries":limits.entries,"max_depth":limits.depth,
-            "max_seconds":limits.time.as_secs(),"targets":records})
+            "max_seconds":limits.time.as_secs_f64(),"targets":records})
         );
         return std::process::ExitCode::SUCCESS;
     }
-    let cancel = AtomicBool::new(false);
-    match ds_discovery::scan(&guard, &targets, recursive, limits, &cancel) {
+    let Ok(cancel) = ds_isolation::cancellation_flag() else {
+        return error("cancellation_unavailable");
+    };
+    match ds_discovery::scan(&guard, &targets, recursive, limits, cancel) {
         Ok(report) => {
             if !report.structurally_valid() {
                 return error("invalid_report");

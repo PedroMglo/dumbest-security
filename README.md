@@ -2,18 +2,18 @@
 
 Rust-native security asset lineage. All discovery and secret processing offline. SQLite by default; optional PostgreSQL on an explicitly configured private network (LAN or Tailscale) through a separate restricted persistence adapter, once implemented and validated. No public endpoints, telemetry, online verification or cloud integration.
 
-**Rust migration draft. Not compiled or validated yet. Do not scan real credentials or sensitive files.** See [migration and local validation](docs/rust-migration.md). The earlier Python preview is retained unchanged only for parity evidence, not for new development.
+**Experimental Rust build for synthetic data only.** See [local checks and migration evidence](docs/rust-migration.md).
 
 ## Local development (pre-provisioned dependencies only)
 
 ```sh
-cargo generate-lockfile --offline
+cargo build --workspace --offline --locked
 cargo fmt --all -- --check
 cargo check --workspace --offline --locked --all-targets
 cargo test --workspace --offline --locked
 ```
 
-The proposed native CLI accepts explicit file/directory targets and a plan, for synthetic fixtures only. The `profiles` command lists the [versioned file-profile registry](docs/file-profiles.md). Unknown files are not treated as clean; content detection is not enabled. Linux x86_64 first; mandatory seccomp guard. No content scanning. The first SQLite adapter is in-memory only; PostgreSQL schemas are drafts and no database communication is implemented. A Rust graph validator, evidence-aware lineage/impact engine, paginated catalog query and domain-scoped graph snapshot store are also present as uncompiled drafts.
+The native CLI accepts explicit file/directory targets and a plan, for synthetic fixtures only. The `profiles` command lists the [versioned file-profile registry](docs/file-profiles.md). Unknown files are not treated as clean; content detection is not enabled. Linux x86_64 first; mandatory seccomp guard. No content scanning. The first SQLite adapter is in-memory only; PostgreSQL schemas are drafts and no database communication is implemented. A Rust graph validator, evidence-aware lineage/impact engine, paginated catalog query and domain-scoped graph snapshot store are also present as experimental components.
 
 ## Architecture and security
 

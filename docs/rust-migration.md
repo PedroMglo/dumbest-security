@@ -1,40 +1,29 @@
-# Rust foundation migration (draft, not production-enabled)
+# Native migration and local verification
 
-The owner mandates Rust for all first-party executable code. This branch introduces the Rust workspace with typed metadata, Linux isolation, descriptor-anchored filename inventory, a CLI and a backend-neutral persistence port. SQLite is the default backend direction; the initial adapter is **in-memory only**. PostgreSQL has a matching draft migration, not an enabled client or network path. No real inventory should be processed.
+Use an unprivileged user on trusted local Linux x86_64. The workspace requires Rust stable (declared minimum 1.85), Cargo, rustfmt, Clippy, a native linker, pkg-config, SQLite 3.37+ and recent libseccomp development files. Pre-provision and verify the locked crates. Keep the checkout and all data off synchronized or remote storage. Use only synthetic fixtures. No hosted CI.
 
-## Workspace
+```sh
+cargo fmt --all -- --check
+cargo check --workspace --offline --locked --all-targets
+cargo test --workspace --offline --locked
+cargo clippy --workspace --offline --locked --all-targets -- -D warnings
+cargo bench --offline --locked -p ds-discovery --bench inventory
+```
 
-- domain: typed candidate inventory and coverage, no raw secret values.
-- isolation: mandatory Linux x86_64 kernel syscall filter via the installed libseccomp ABI, conservative mount policy, inherited descriptor checks.
-- discovery: local metadata-only inventory; no regular file content access.
-- cli: scan/plan, explicit scope, no network configuration.
-- storage: typed storage port and transactional in-memory SQLite; SQL migration for PostgreSQL schema parity.
+## Parity with the retired Python preview
 
-The small initial dependency choices (serde, serde_json, libc and rusqlite) are provisional; synchronous rusqlite avoids pulling in an async runtime for SQLite. PostgreSQL client selection and isolated broker implementation are pending. The FFI uses installed libseccomp, not a bespoke syscall-number table. All new first-party executable code and tests are Rust. SQL and JSON are declarative contracts.
+The prior implementation remains available in Git history at 6300bc2. The following Rust suites passed before removal.
 
-## Offline validation gate
+| Legacy behavior | Rust regression coverage |
+| --- | --- |
+| Local mount allowlist, remote ancestor, escaped names, malformed mountinfo, missing enforcement | ds-isolation unit tests. libseccomp is a required dynamic dependency. An unknown mandatory rule fails filter construction. |
+| Socket families, socketpair, inherited socket, exec | kernel_guard checks the kernel filter count increases, refusal of extra descriptors, EPERM before and after exec and io_uring denial. It separately exercises a stricter computation-only filter. |
+| Explicit files, directories, duplicates, hardlinks, symlinks, ancestor links, FIFO, permission errors, missing and forbidden paths, invalid limits, cancellation | CLI scan tests and standalone scope test. The scope test replaces a directory after opening it. The standalone guard test raises SIGINT. |
+| Classification, sorted inventory, plan and canary | ds-discovery and CLI tests. Report v2 uses reversible path_hex and enumerated profiles, with more specific SSH and configuration classifications. No parent traversal, implicit home expansion or empty targets. |
+| Draft 2020-12 schema, golden fixture, evidence references, required confidence and raw-field rejection | ds-domain contract and semantic tests, including date-time format validation. JSON Schema is a test dependency with external retrieval features disabled. |
 
-This change was prepared without Rust/Cargo available in the editing environment. **Not compiled or executed.** Do not merge or scan real data before local review. Use a pre-provisioned trusted Rust >=1.85 toolchain, locally verified crate cache, SQLite >=3.37 with development headers, libseccomp development package, and local nonsynchronized checkout. Do not fetch missing dependencies. Cargo offline mode is configured. The lockfile cannot be generated or verified here; after dependency/license review, generate it locally and commit the reviewed lockfile.
+## Boundaries still requiring review
 
-    cargo generate-lockfile --offline
-    cargo fmt --all -- --check
-    cargo check --workspace --offline --locked --all-targets
-    cargo test --workspace --offline --locked
+openat2 restricts each component and prevents descendant mount crossings, including bind mounts. statx checks the mount ID of each opened handle against the startup table. Explicit local mount roots remain selectable. A pinned directory can be moved during traversal. A privileged concurrent remount, reused mount ID, malicious host, remote backing or a sync agent remains outside the guarantee. Directory iteration uses trusted procfs. Cancellation is cooperative. Output pipes and terminals require a trusted caller. This does not constitute a complete filesystem sandbox.
 
-Run synthetic tests only, on a dedicated local Linux machine; no hosted CI. Validate all legacy safety regression cases in Rust before removing the Python reference from the working tree. Test missing isolation, inherited descriptors, symlink ancestors, unreadable files, file races, hardlinks, mount changes, budgets and cancellation. The current CLI's cancellation token is not wired to OS signals. The initial Rust mount policy and procfs anchors do not prove containment against malicious host mount changes or externally synchronized storage. Standard output may be captured by the host. No production guarantee.
-
-The full graph JSON Schema and fixtures remain in the repository. Rust validation of the graph contract, content detectors, persistent protected on-disk SQLite, and the isolated same-host/private LAN/Tailscale PostgreSQL adapter are subsequent increments. No TCP, DNS, HTTP or other network client added by this branch. Private PostgreSQL is permitted only through the separate restricted persistence boundary after validation (ADR-007).
-
-Do not delete the legacy Python files before Rust parity tests pass. No new Python functionality is permitted. Preserve only history after migration.
-
-## Lineage and snapshot increment
-
-The new ds-domain graph module decodes bounded, closed-field graph-v1 records, validates unique identifiers, domain boundaries, typed endpoints, version ordinals, evidence references and timestamps. Synthetic evidence is rejected in catalog mode. It deliberately refuses unsupported confirmed assertions (e.g. observed file access is not evidence of password use). The chrono candidate is restricted to RFC3339 parsing with no clock or OS timezone features; review dependencies before lockfile generation.
-
-The ds-lineage crate provides bounded bidirectional neighborhoods, as-of assertion filtering, conservative all-known-evidence impact analysis and paginated catalog search. Reuse/copy/rotation alone does not propagate impact. Structural associations are separate from assertions. Historical queries omit unversioned structural associations, and no query proves absence of consumers.
-
-The new GraphStoragePort and SqliteGraphCatalog provide an independent in-memory, domain/mode-scoped immutable snapshot store with canonical order, idempotent retries, parameterized SQL and revalidation on read. This is a draft snapshot format, not a normalized graph database or a protected persistent catalog. PostgreSQL has the corresponding draft schema only. No scan-to-graph bridge or network communication was enabled. All new code and tests are Rust. No Cargo compilation/test results yet; do not merge before local validation.
-
-## File profiles and governance increment
-
-The versioned file profile registry selects metadata candidates and records unmatched regular-file visits (not clean files). The new native `profiles` command lists static rules only. Reference resolution uses scoped opaque identifiers and evidence to propose inferred relationships; it reads no configurations. The ds-governance crate adds explicit-time lifecycle evaluation and deterministic bounded review findings over validated graph snapshots. These are uncompiled synthetic-only drafts; actual content parsing, alerting, remediations and protected persistence remain gated. See docs/file-profiles.md and docs/reference-governance.md.
+Repeat on a dedicated Linux machine, including adversarial concurrent bind mounts, automounts, inherited channels, unavailable filters, resource exhaustion and independently reviewed worker confinement. The development environment returned ENOSYS for the Landlock ABI probe. No Landlock protection is claimed. Content scanning of user files remains disabled.

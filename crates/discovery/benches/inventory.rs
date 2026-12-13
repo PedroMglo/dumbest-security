@@ -1,0 +1,45 @@
+//! Single process, synthetic empty files. Creation and cleanup excluded.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn main() {
+    use ds_discovery::{scan, Limits};
+    use std::{fs, os::unix::fs::DirBuilderExt, sync::atomic::AtomicBool, time::Instant};
+    let guard = ds_isolation::OfflineGuard::enter().unwrap();
+    let root = std::env::temp_dir().join(format!("ds-bench-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    for n in 0..2000 {
+        let ext = if n % 4 == 0 { "env" } else { "unknown" };
+        fs::File::create_new(root.join(format!("synthetic-{n}.{ext}"))).unwrap();
+    }
+    let mut times = Vec::new();
+    for _ in 0..11 {
+        let start = Instant::now();
+        let r = scan(
+            &guard,
+            std::slice::from_ref(&root),
+            true,
+            Limits::default(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        times.push(start.elapsed().as_micros());
+        assert!(r.structurally_valid() && r.complete_within_requested_scope);
+        assert_eq!(
+            (
+                r.regular_file_visits,
+                r.unmatched_regular_file_visits,
+                r.candidates.len()
+            ),
+            (2000, 1500, 500)
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+    times.sort_unstable();
+    println!(
+        "files=2000 samples=11 median_us={} min_us={} max_us={}",
+        times[5], times[0], times[10]
+    );
+}
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+fn main() {
+    panic!("requires validated Linux guard");
+}

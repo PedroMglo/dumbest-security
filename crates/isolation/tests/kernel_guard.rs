@@ -13,6 +13,22 @@ fn probe() {
             Some(libc::EPERM)
         );
     }
+    // Invalid parameters, no actual ring, process or external endpoint.
+    for syscall in [
+        libc::SYS_io_uring_setup,
+        libc::SYS_io_uring_enter,
+        libc::SYS_io_uring_register,
+        libc::SYS_pidfd_getfd,
+    ] {
+        assert_eq!(
+            unsafe { libc::syscall(syscall, -1i64, 0usize, 0usize, 0usize, 0usize, 0usize) },
+            -1
+        );
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::EPERM)
+        );
+    }
     let mut pair = [-1; 2];
     let rc = unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, pair.as_mut_ptr()) };
     if rc == 0 {
@@ -42,7 +58,23 @@ fn main() {
             "guard accepted inherited socket"
         );
     }
-    let _guard = OfflineGuard::enter().expect("mandatory isolation must be available");
+    {
+        let _dir = std::fs::File::open(".").unwrap();
+        assert!(OfflineGuard::enter().is_err());
+    }
+    let filters = || {
+        std::fs::read_to_string("/proc/self/status")
+            .unwrap()
+            .lines()
+            .find_map(|s| s.strip_prefix("Seccomp_filters:"))
+            .unwrap()
+            .trim()
+            .parse::<usize>()
+            .unwrap()
+    };
+    let before = filters();
+    let guard = OfflineGuard::enter().expect("mandatory isolation must be available");
+    assert_eq!(filters(), before + 1);
     probe();
     // std::process::Command may itself need socketpair on Linux. Use a
     // minimal fork/exec probe with prepared C strings; no endpoint is contacted.
@@ -66,6 +98,21 @@ fn main() {
         libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
         "child lost network guard or exec failed"
     );
+    let flag = ds_isolation::cancellation_flag().unwrap();
+    assert_eq!(unsafe { libc::raise(libc::SIGINT) }, 0);
+    assert!(flag.load(std::sync::atomic::Ordering::Relaxed));
+    guard.restrict_to_memory().unwrap();
+    probe();
+    assert_eq!(
+        std::fs::File::open(".").unwrap_err().raw_os_error(),
+        Some(libc::EPERM)
+    );
+    assert_eq!(unsafe { libc::write(1, std::ptr::null(), 0) }, -1);
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::EPERM)
+    );
+    assert!(OfflineGuard::enter().is_err());
 }
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
 fn main() {

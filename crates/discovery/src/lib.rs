@@ -36,6 +36,9 @@ impl Limits {
 }
 
 pub fn normalize(path: &Path, cwd: &Path) -> Option<PathBuf> {
+    if path.as_os_str().is_empty() || !cwd.is_absolute() {
+        return None;
+    }
     let p = if path.is_absolute() {
         path.to_owned()
     } else {
@@ -65,33 +68,16 @@ mod linux {
     use ds_isolation::OfflineGuard;
     use std::{
         collections::HashSet,
-        ffi::{CString, OsStr},
         fs::{self, File},
-        io,
         os::{
-            fd::{AsRawFd, FromRawFd},
+            fd::AsRawFd,
             unix::{ffi::OsStrExt, fs::MetadataExt},
         },
         sync::atomic::{AtomicBool, Ordering},
         time::Instant,
     };
 
-    // SAFETY boundary: openat with O_PATH never opens regular file content.
-    // The returned fd has one owner; O_NOFOLLOW rejects following the last link.
-    fn open_path(dir: libc::c_int, name: &OsStr, directory: bool) -> io::Result<File> {
-        let name = CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput)?;
-        let flags = libc::O_PATH
-            | libc::O_NOFOLLOW
-            | libc::O_CLOEXEC
-            | if directory { libc::O_DIRECTORY } else { 0 };
-        let fd = unsafe { libc::openat(dir, name.as_ptr(), flags) };
-        if fd < 0 {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(unsafe { File::from_raw_fd(fd) })
-        }
-    }
-
+    const PATH_BUDGET: usize = 8 * 1024 * 1024;
     struct Walker<'a> {
         guard: &'a OfflineGuard,
         limits: Limits,
@@ -101,6 +87,7 @@ mod linux {
         report: ScanReport,
         seen_candidates: HashSet<PathBuf>,
         stopped: bool,
+        path_bytes: usize,
     }
     impl Walker<'_> {
         fn permitted(&mut self, path: &Path) -> bool {
@@ -135,53 +122,24 @@ mod linux {
                 true
             }
         }
-        fn target(&mut self, path: &Path) {
-            if self.stopped || !self.permitted(path) {
+        fn visit(&mut self, parent: Option<&File>, path: &Path, device: Option<u64>, depth: usize) {
+            if !self.take() || !self.permitted(path) {
                 return;
             }
-            let Some(name) = path.file_name() else {
-                self.report.skip(SkipReason::DeniedPath);
-                return;
+            let handle = match parent {
+                None => self.guard.target(path),
+                Some(dir) => self.guard.child(dir, path),
             };
-            let Ok(mut parent) = open_path(libc::AT_FDCWD, OsStr::new("/"), true) else {
-                self.report.skip(SkipReason::InaccessibleOrChanged);
-                return;
-            };
-            let mut prefix = PathBuf::from("/");
-            if let Some(parent_path) = path.parent() {
-                for part in parent_path.components() {
-                    let Component::Normal(part) = part else {
-                        continue;
-                    };
-                    prefix.push(part);
-                    if !self.permitted(&prefix) {
-                        return;
-                    }
-                    match open_path(parent.as_raw_fd(), part, true) {
-                        Ok(next) => parent = next,
-                        Err(_) => {
-                            self.report.skip(SkipReason::InaccessibleOrChanged);
-                            return;
-                        }
-                    }
+            let file = match handle {
+                Ok(f) => f,
+                Err(e) => {
+                    self.report.skip(if e.raw_os_error() == Some(libc::EXDEV) {
+                        SkipReason::DeviceBoundary
+                    } else {
+                        SkipReason::InaccessibleOrChanged
+                    });
+                    return;
                 }
-            }
-            self.visit(&parent, name, path, None, 0);
-        }
-        fn visit(
-            &mut self,
-            parent: &File,
-            name: &OsStr,
-            path: &Path,
-            device: Option<u64>,
-            depth: usize,
-        ) {
-            if self.stopped || !self.take() || !self.permitted(path) {
-                return;
-            }
-            let Ok(file) = open_path(parent.as_raw_fd(), name, false) else {
-                self.report.skip(SkipReason::InaccessibleOrChanged);
-                return;
             };
             let Ok(meta) = file.metadata() else {
                 self.report.skip(SkipReason::InaccessibleOrChanged);
@@ -198,7 +156,15 @@ mod linux {
             if meta.is_file() {
                 self.report.regular_file_visits += 1;
                 if let Some(profile) = profiles::classify_path(path) {
-                    if self.seen_candidates.insert(path.to_owned()) {
+                    if !self.seen_candidates.contains(path) {
+                        let len = path.as_os_str().as_bytes().len();
+                        if len > 16384 || self.path_bytes + len > PATH_BUDGET {
+                            self.report.skip(SkipReason::BudgetExhausted);
+                            self.stopped = true;
+                            return;
+                        }
+                        self.path_bytes += len;
+                        self.seen_candidates.insert(path.to_owned());
                         self.report.candidates.push(Candidate {
                             path_hex: path_hex(path.as_os_str().as_bytes()),
                             kind: profile.kind,
@@ -226,7 +192,7 @@ mod linux {
             }
             // Linux procfs descriptor anchor: the open directory remains stable
             // if its path is renamed; metadata is resolved relative to its fd.
-            // Host mount changes and same-device bind mounts need stronger confinement.
+            // openat2 rejects mount transitions below this descriptor.
             let anchor = format!("/proc/self/fd/{}", file.as_raw_fd());
             let Ok(children) = fs::read_dir(anchor) else {
                 self.report.skip(SkipReason::InaccessibleOrChanged);
@@ -239,7 +205,7 @@ mod linux {
                 match entry {
                     Ok(entry) => {
                         let name = entry.file_name();
-                        self.visit(&file, &name, &path.join(&name), Some(meta.dev()), depth + 1);
+                        self.visit(Some(&file), &path.join(&name), Some(meta.dev()), depth + 1);
                     }
                     Err(_) => {
                         self.report.skip(SkipReason::InaccessibleOrChanged);
@@ -269,6 +235,7 @@ mod linux {
             report: ScanReport::default(),
             seen_candidates: HashSet::new(),
             stopped: false,
+            path_bytes: 0,
         };
         let mut paths = Vec::new();
         for t in targets {
@@ -281,7 +248,10 @@ mod linux {
         paths.sort();
         paths.dedup();
         for path in paths {
-            walker.target(&path);
+            if walker.stopped {
+                break;
+            }
+            walker.visit(None, &path, None, 0);
         }
         walker.report.profile_registry_version = profiles::REGISTRY_VERSION;
         walker.report.normalize();
