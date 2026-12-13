@@ -1,4 +1,4 @@
--- Draft immutable snapshot storage. In-memory use only at this stage.
+-- Immutable graph snapshots, schema version 1.
 -- Serialized content must be validated by the Rust domain boundary.
 CREATE TABLE graph_snapshots (
     snapshot_id TEXT NOT NULL CHECK (length(snapshot_id) BETWEEN 1 AND 64),

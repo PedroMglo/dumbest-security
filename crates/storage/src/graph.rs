@@ -1,6 +1,6 @@
-//! Draft in-memory graph snapshot store. Typed validated graphs only.
-//! No filesystem-backed catalog, secret values or networking are enabled.
-//! Normalized graph storage and SQL-side traversal remain later work.
+//! Domain-scoped snapshots, revalidated on every read.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod local;
 use crate::StorageError;
 use ds_domain::{
     graph::{self, Graph, ValidatedGraph, ValidationMode, MAX_GRAPH_BYTES},

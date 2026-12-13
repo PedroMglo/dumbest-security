@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
-//! Rust migration preview. Only synthetic tests until parity is reviewed.
+//! Local metadata preview. Use synthetic data only.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod catalog;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn main() -> std::process::ExitCode {
     use ds_discovery::{denied, normalize, Limits};
@@ -10,7 +12,7 @@ fn main() -> std::process::ExitCode {
     };
     let mut args = std::env::args_os().skip(1);
     let Some(cmd) = args.next() else {
-        return error("expected_scan_or_profiles_command");
+        return error("invalid_command");
     };
     if cmd == "profiles" {
         if args.next().is_some() {
@@ -31,9 +33,20 @@ fn main() -> std::process::ExitCode {
         );
         return std::process::ExitCode::SUCCESS;
     }
-    if cmd != "scan" {
-        return error("expected_scan_or_profiles_command");
+    if let Some(command @ ("catalog" | "lineage" | "review" | "impact" | "demo")) = cmd.to_str() {
+        let Ok(guard) = ds_isolation::OfflineGuard::enter() else {
+            return error("offline_guard_unavailable");
+        };
+        let Some(result) = catalog::query(&guard, command, args) else {
+            return error("query_failed");
+        };
+        println!("{result}");
+        return std::process::ExitCode::SUCCESS;
     }
+    if cmd != "scan" {
+        return error("invalid_command");
+    }
+    let mut save = None;
     let mut plan = false;
     let mut recursive = true;
     let mut limits = Limits::default();
@@ -46,6 +59,12 @@ fn main() -> std::process::ExitCode {
         }
         match arg.to_str() {
             Some("--") => literal = true,
+            Some("--save") if save.is_none() => {
+                save = catalog::Selection::parse(&mut args);
+                if save.is_none() {
+                    return error("invalid_catalog_request");
+                }
+            }
             Some("--plan") => plan = true,
             Some("--no-recursive") => recursive = false,
             Some("--max-entries") => match args.next().and_then(|x| x.to_str()?.parse().ok()) {
@@ -71,7 +90,7 @@ fn main() -> std::process::ExitCode {
             _ => targets.push(PathBuf::from(arg)),
         }
     }
-    if targets.is_empty() || !limits.valid() || targets.len() > 1024 {
+    if (plan && save.is_some()) || targets.is_empty() || !limits.valid() || targets.len() > 1024 {
         return error("invalid_scan_request");
     }
     let Ok(guard) = ds_isolation::OfflineGuard::enter() else {
@@ -105,10 +124,16 @@ fn main() -> std::process::ExitCode {
     let Ok(cancel) = ds_isolation::cancellation_flag() else {
         return error("cancellation_unavailable");
     };
+    let start = catalog::now();
     match ds_discovery::scan(&guard, &targets, recursive, limits, cancel) {
         Ok(report) => {
             if !report.structurally_valid() {
                 return error("invalid_report");
+            }
+            if let Some(selection) = save {
+                if let Err(message) = selection.save(&guard, &report, &start) {
+                    return error(message);
+                }
             }
             match serde_json::to_string(&report) {
                 Ok(s) => println!("{s}"),

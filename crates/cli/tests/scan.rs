@@ -9,12 +9,16 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "ds-synthetic-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
+        let path = Path::new(env!("CARGO_BIN_EXE_dumbest-security"))
+            .parent()
+            .unwrap()
+            .join(format!(
+                "ds-synthetic-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
         Self(path)
     }
 }
@@ -207,4 +211,166 @@ fn permission_denial_is_partial_and_redacted() {
     let r: ScanReport = serde_json::from_slice(&output.stdout).unwrap();
     assert!(r.candidates.is_empty() && output.stderr.is_empty());
     assert_eq!(r.skipped[&SkipReason::InaccessibleOrChanged], 1);
+}
+
+fn cli(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_dumbest-security"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+fn query(args: &[&str]) -> serde_json::Value {
+    let out = cli(args);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stderr.is_empty());
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn offline_scan_reopen_query_review_and_domain_boundary() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let dir = f.0.join("db");
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = dir.to_str().unwrap();
+    let file = f.0.join("synthetic-canary.env");
+    fs::write(&file, b"SYNTHETIC-CONTENT-CANARY").unwrap();
+    let save = ["--save", path, "domain.test", "first"];
+    let result = run(&save, &[&file]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let db = dir.join("catalog.sqlite");
+    assert_eq!(
+        fs::metadata(&db).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let bytes = fs::read(&db).unwrap();
+    assert!(bytes.starts_with(b"SQLite format 3"));
+    for token in [
+        "synthetic-canary",
+        "SYNTHETIC-CONTENT-CANARY",
+        &ds_domain::path_hex(file.as_os_str().as_encoded_bytes()),
+    ] {
+        assert!(!bytes.windows(token.len()).any(|x| x == token.as_bytes()));
+    }
+    let catalog = query(&["catalog", path, "domain.test", "first"]);
+    assert_eq!(
+        catalog["result"]["observations"][0]["rule_id"],
+        "profile.v1.dotenv"
+    );
+    let lineage = query(&["lineage", path, "domain.test", "first", "occ.00000"]);
+    assert_eq!(lineage["result"]["reached"][0]["id"], "source.scan");
+    let impact = query(&["impact", path, "domain.test", "first", "source.scan"]);
+    assert_eq!(impact["result"]["reached"][0]["id"], "occ.00000");
+    let review = query(&[
+        "review",
+        path,
+        "domain.test",
+        "first",
+        "2026-01-01T00:00:00Z",
+    ]);
+    assert_eq!(
+        review["result"]["findings"][0]["rule"],
+        "occurrence_without_version"
+    );
+    let wrong = cli(&["catalog", path, "domain.other", "first"]);
+    assert_eq!(wrong.status.code(), Some(1));
+    assert!(wrong.stdout.is_empty());
+    assert_eq!(run(&save, &[&f.0.join("missing")]).status.code(), Some(1));
+    assert_eq!(query(&["catalog", path, "domain.test", "first"]), catalog);
+    let partial = run(
+        &["--save", path, "domain.test", "second"],
+        &[&file, &f.0.join("missing")],
+    );
+    assert_eq!(partial.status.code(), Some(2));
+    assert_eq!(
+        query(&["catalog", path, "domain.test", "second"])["result"]["page"]
+            ["incomplete_source_coverage"],
+        true
+    );
+}
+
+#[test]
+fn rejects_insecure_storage_and_never_falls_back() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let f = Fixture::new();
+    let dir = f.0.join("db");
+    fs::create_dir(&dir).unwrap();
+    let file = f.0.join("sample.env");
+    fs::write(&file, b"synthetic").unwrap();
+    let db = dir.join("catalog.sqlite");
+    let reject = |p: &Path| {
+        let result = run(
+            &["--save", p.to_str().unwrap(), "domain.test", "first"],
+            &[&file],
+        );
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8_lossy(&result.stderr).trim(),
+            r#"{"error":"catalog_unavailable"}"#
+        );
+    };
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    reject(&dir);
+    assert!(!db.exists());
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let alias = f.0.join("alias");
+    symlink(&dir, &alias).unwrap();
+    reject(&alias);
+    symlink(&file, &db).unwrap();
+    reject(&dir);
+    fs::remove_file(&db).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::hard_link(&file, &db).unwrap();
+    reject(&dir);
+    assert_eq!(fs::read(file).unwrap(), b"synthetic");
+}
+
+#[test]
+fn demo_distinguishes_inferred_consumers_and_reuse() {
+    let demo = query(&["demo", "impact", "asset.a"]);
+    assert_eq!(demo["synthetic"], true);
+    let reached = demo["result"]["reached"].as_array().unwrap();
+    assert!(reached
+        .iter()
+        .any(|r| r["id"] == "workload.demo" && r["confirmed_path_found"] == false));
+    assert!(reached.iter().all(|r| r["id"] != "v.b1"));
+}
+
+#[test]
+fn rejects_ambiguous_recovery_state_and_corrupt_database() {
+    use std::os::unix::fs::DirBuilderExt;
+    let f = Fixture::new();
+    let dir = f.0.join("db");
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let path = dir.to_str().unwrap();
+    let db = dir.join("catalog.sqlite");
+    let refused = || {
+        let r = cli(&["catalog", path, "domain.test", "first"]);
+        assert_eq!(r.status.code(), Some(1));
+        assert!(r.stdout.is_empty());
+    };
+    refused();
+    assert!(!db.exists());
+    let file = f.0.join("a.env");
+    fs::write(&file, b"synthetic").unwrap();
+    assert!(run(&["--save", path, "domain.test", "first"], &[&file])
+        .status
+        .success());
+    let journal = dir.join("catalog.sqlite-journal");
+    fs::write(&journal, b"synthetic").unwrap();
+    refused();
+    fs::remove_file(journal).unwrap();
+    fs::write(&db, b"synthetic corrupt").unwrap();
+    refused();
+    assert_eq!(fs::read(db).unwrap(), b"synthetic corrupt");
 }

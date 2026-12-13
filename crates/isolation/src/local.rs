@@ -127,3 +127,59 @@ impl OfflineGuard {
         Ok(file)
     }
 }
+
+impl OfflineGuard {
+    /// SQLite reopens by name. Require a dedicated directory and a trusted
+    /// chain all the way up to the mount root before allowing that operation.
+    pub fn private_directory(&self, path: &Path) -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no arguments or side effects.
+        let uid = unsafe { libc::geteuid() };
+        let refuse = || io::Error::from(io::ErrorKind::PermissionDenied);
+        if uid == 0
+            || !path.is_absolute()
+            || path.parent().is_none()
+            || ["/dev", "/proc", "/sys"]
+                .iter()
+                .any(|p| path.starts_with(p))
+        {
+            return Err(refuse());
+        }
+        let mut prefix = std::path::PathBuf::from("/");
+        for component in path.components() {
+            match component {
+                Component::RootDir => continue,
+                Component::Normal(name) => prefix.push(name),
+                _ => return Err(refuse()),
+            }
+            let m = self.target(&prefix)?.metadata()?;
+            if !m.is_dir() {
+                return Err(refuse());
+            }
+            if prefix == path {
+                if m.uid() != uid || m.mode() & 0o7777 != 0o700 {
+                    return Err(refuse());
+                }
+            } else if (m.uid() != uid && m.uid() != 0)
+                || (m.mode() & 0o022 != 0 && m.mode() & 0o1000 == 0)
+            {
+                return Err(refuse());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn private_file(&self, path: &Path) -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let m = self.target(path)?.metadata()?;
+        // SAFETY: geteuid has no arguments or side effects.
+        if !m.is_file()
+            || m.nlink() != 1
+            || m.mode() & 0o7777 != 0o600
+            || m.uid() != unsafe { libc::geteuid() }
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+}

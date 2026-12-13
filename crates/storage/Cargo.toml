@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 ds-domain.workspace = true
+ds-isolation.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
 

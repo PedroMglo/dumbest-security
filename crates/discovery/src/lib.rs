@@ -6,6 +6,7 @@ use std::{
 };
 
 pub mod profiles;
+pub mod projection;
 
 pub fn classify(name: &str) -> Option<CandidateKind> {
     profiles::classify_path(Path::new(name)).map(|p| p.kind)
