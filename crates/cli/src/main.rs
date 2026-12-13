@@ -9,8 +9,20 @@ fn main() -> std::process::ExitCode {
         std::process::ExitCode::FAILURE
     };
     let mut args = std::env::args_os().skip(1);
-    let Some(cmd) = args.next() else { return error("expected_scan_command"); };
-    if cmd != "scan" { return error("expected_scan_command"); }
+    let Some(cmd) = args.next() else { return error("expected_scan_or_profiles_command"); };
+    if cmd == "profiles" {
+        if args.next().is_some() { return error("unexpected_profiles_argument"); }
+        let Ok(_guard) = ds_isolation::OfflineGuard::enter() else { return error("offline_guard_unavailable"); };
+        println!("{}", serde_json::json!({
+            "registry_version": ds_discovery::profiles::REGISTRY_VERSION,
+            "detection_mode": "path_metadata_only",
+            "content_parsers_enabled": false,
+            "unknown_is_not_clean": true,
+            "profiles": ds_discovery::profiles::PROFILES
+        }));
+        return std::process::ExitCode::SUCCESS;
+    }
+    if cmd != "scan" { return error("expected_scan_or_profiles_command"); }
     let mut plan = false;
     let mut recursive = true;
     let mut limits = Limits::default();

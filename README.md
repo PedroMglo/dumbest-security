@@ -13,7 +13,7 @@ cargo check --workspace --offline --locked --all-targets
 cargo test --workspace --offline --locked
 ```
 
-The proposed native CLI accepts explicit file/directory targets and a plan, for synthetic fixtures only. Linux x86_64 first; mandatory seccomp guard. No content scanning. The first SQLite adapter is in-memory only; PostgreSQL schemas are drafts and no database communication is implemented. A Rust graph validator, evidence-aware lineage/impact engine, paginated catalog query and domain-scoped graph snapshot store are also present as uncompiled drafts.
+The proposed native CLI accepts explicit file/directory targets and a plan, for synthetic fixtures only. The `profiles` command lists the [versioned file-profile registry](docs/file-profiles.md). Unknown files are not treated as clean; content detection is not enabled. Linux x86_64 first; mandatory seccomp guard. No content scanning. The first SQLite adapter is in-memory only; PostgreSQL schemas are drafts and no database communication is implemented. A Rust graph validator, evidence-aware lineage/impact engine, paginated catalog query and domain-scoped graph snapshot store are also present as uncompiled drafts.
 
 ## Architecture and security
 

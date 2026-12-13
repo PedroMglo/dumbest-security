@@ -17,6 +17,8 @@ pub enum CandidateKind {
     PublicKeyCandidate,
     EncryptedOrKeyCandidate,
     SecurityFileCandidate,
+    ArchiveCandidate,
+    DatabaseCandidate,
 }
 impl CandidateKind {
     pub fn as_str(self) -> &'static str {
@@ -30,6 +32,8 @@ impl CandidateKind {
             Self::PublicKeyCandidate => "public_key_candidate",
             Self::EncryptedOrKeyCandidate => "encrypted_or_key_candidate",
             Self::SecurityFileCandidate => "security_file_candidate",
+            Self::ArchiveCandidate => "archive_candidate",
+            Self::DatabaseCandidate => "database_candidate",
         }
     }
     pub fn from_label(s: &str) -> Option<Self> {
@@ -44,6 +48,8 @@ impl CandidateKind {
             "public_key_candidate" => PublicKeyCandidate,
             "encrypted_or_key_candidate" => EncryptedOrKeyCandidate,
             "security_file_candidate" => SecurityFileCandidate,
+            "archive_candidate" => ArchiveCandidate,
+            "database_candidate" => DatabaseCandidate,
             _ => return None,
         })
     }
@@ -102,6 +108,7 @@ pub struct Candidate {
     // encryption. Never use as a public report or cross-host identifier.
     pub path_hex: String,
     pub kind: CandidateKind,
+    pub profile_id: String,
     pub size_bytes: u64,
     pub evidence: Evidence,
 }
@@ -120,14 +127,20 @@ pub fn path_hex(bytes: &[u8]) -> String {
 #[serde(deny_unknown_fields)]
 pub struct ScanReport {
     pub schema_version: u32,
+    pub profile_registry_version: u32,
     pub visited: u64,
+    // Visit counts, not distinct paths when authorized scopes overlap.
+    pub regular_file_visits: u64,
+    pub unmatched_regular_file_visits: u64,
     pub complete_within_requested_scope: bool,
     pub skipped: BTreeMap<SkipReason, u64>,
     pub candidates: Vec<Candidate>,
 }
 impl Default for ScanReport {
     fn default() -> Self {
-        Self { schema_version: 1, visited: 0, complete_within_requested_scope: true,
+        Self { schema_version: 2, profile_registry_version: 1, visited: 0,
+               regular_file_visits: 0, unmatched_regular_file_visits: 0,
+               complete_within_requested_scope: true,
                skipped: BTreeMap::new(), candidates: Vec::new() }
     }
 }
@@ -140,9 +153,12 @@ impl ScanReport {
         self.candidates.sort_by(|a,b| a.path_hex.cmp(&b.path_hex));
     }
     pub fn structurally_valid(&self) -> bool {
-        self.schema_version == 1
+        self.schema_version == 2
+            && self.profile_registry_version == 1
             && self.visited <= 1_000_000
-            && self.candidates.len() as u64 <= self.visited
+            && self.regular_file_visits <= self.visited
+            && self.unmatched_regular_file_visits <= self.regular_file_visits
+            && self.candidates.len() as u64 <= self.regular_file_visits - self.unmatched_regular_file_visits
             && self.complete_within_requested_scope == self.skipped.is_empty()
             && self.skipped.values().all(|n| *n > 0 && *n <= 1_000_000)
             && self.candidates.windows(2).all(|pair| pair[0].path_hex < pair[1].path_hex)
@@ -150,6 +166,8 @@ impl ScanReport {
                 c.path_hex.starts_with("2f") && c.path_hex.len() <= 32768
                     && c.path_hex.len() % 2 == 0
                     && c.path_hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    && !c.profile_id.is_empty() && c.profile_id.len() <= 64
+                    && c.profile_id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b,b'.'|b'_'|b'-'))
                     && c.size_bytes <= i64::MAX as u64
             })
     }

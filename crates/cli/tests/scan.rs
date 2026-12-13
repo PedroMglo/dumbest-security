@@ -21,6 +21,10 @@ fn metadata_only_synthetic_scan() {
     assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
     let report: ds_domain::ScanReport = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(report.candidates.len(),2);
+    assert_eq!(report.schema_version,2);
+    assert_eq!(report.regular_file_visits,3);
+    assert_eq!(report.unmatched_regular_file_visits,1);
+    assert!(report.candidates.iter().any(|c|c.profile_id=="dotenv"));
     assert!(!String::from_utf8_lossy(&result.stdout).contains("SYNTHETIC-CANARY"));
 }
 #[test]
@@ -38,4 +42,14 @@ fn symlink_refused_and_budget_visible() {
     };
     assert!(run(false).skipped.contains_key(&ds_domain::SkipReason::Symlink));
     assert!(run(true).skipped.contains_key(&ds_domain::SkipReason::BudgetExhausted));
+}
+
+#[test]
+fn profiles_are_visible_without_scanning() {
+    let result=Command::new(env!("CARGO_BIN_EXE_dumbest-security")).arg("profiles").output().unwrap();
+    assert!(result.status.success());
+    let json:serde_json::Value=serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(json["registry_version"],1);
+    assert_eq!(json["content_parsers_enabled"],false);
+    assert!(json["profiles"].as_array().unwrap().iter().any(|p|p["id"]=="keepass"));
 }

@@ -1,0 +1,39 @@
+# File Profile Registry v1 (Rust draft)
+
+The registry recognizes common names, suffixes, extensions and path components. It is not a list of places to scan automatically, and it is not an allowlist limiting future content detection. Every scan still requires explicit authorized paths and the mandatory offline guard.
+
+| Profile | Typical names / formats | Proposed parser family |
+|---|---|---|
+| dotenv | .env, .env.local, app.env | delimited text |
+| credential-config | .pgpass, .netrc, .npmrc, .git-credentials, .pypirc | format-specific config |
+| provider-config | .aws/credentials, .docker/config.json, .kube/config, credentials.json | structured/config-specific |
+| password-notes | passwords.txt, credentials.csv, secrets.txt | bounded generic text |
+| keepass | .kdbx, .kdb | explicit authorized vault unlock |
+| ssh-config / ssh-public / ssh-private | ssh config, authorized_keys, known_hosts, id_ed25519, .pub, .ppk | SSH parsers |
+| certificate / crypto-material | .crt, .cer, .pem, .der, .csr, .crl, .p7b | certificate/key parsing |
+| key-material | .key, .pk8, .keytab | key metadata only |
+| keystore | .p12, .pfx, .jks, .jceks, .keystore, .truststore | container metadata |
+| openpgp | .gpg, .pgp, .asc, pubring.kbx | OpenPGP metadata |
+| encrypted-file | .age, .enc, .sops.yaml | opaque until explicit safe handling |
+| deployment | Compose, Dockerfile, systemd units, .tfvars, .tfstate | static references |
+| vpn-config | .ovpn, WireGuard configuration, .mobileconfig | config-specific |
+| structured-config | JSON, YAML, TOML, INI, XML, conf, properties | bounded config parsing |
+| database / archive | SQLite/DB, ZIP/TAR/GZ, backup formats | deferred, no implicit open/decompression |
+
+The canonical registry is crates/discovery/src/profiles.rs. The table is illustrative; the native CLI `profiles` lists the full registry in JSON, including priorities and planned parser families. Stable profile IDs and registry version accompany each inventory report. Exact contextual path suffix wins over exact name, then prefix/suffix and extension. Paths are matched by components; case-insensitive ASCII filename hints do not imply file identity. Non-UTF8 names can remain unmatched. Names are evidence of a candidate only, never proof of a secret, certificate, or private key.
+
+## Coverage and schema
+
+Draft Rust inventory report schema version 2 records profile_registry_version, profile_id for each candidate and counts of regular-file visits and unmatched visits. Counts are visits, not distinct files, when scopes overlap; candidates are deduplicated by path. Existing in-memory SQL drafts were updated before release. No persistent v1 Rust database exists as a supported product; migration for any future shipped version must be explicit. Graph-v1 contract is unchanged. FilenameOnly evidence includes path-pattern hints.
+
+All regular files in authorized scope are considered for metadata classification; an unmatched file is not declared safe. No contents are opened by the scanner at present. High/normal/deferred priority is a future parser scheduling hint, not a severity or proof of exposure. Generic configuration formats can yield many false positives. Archive/database/container parsing and encrypted content remain disabled pending isolation, authorization and resource limits.
+
+## Target design
+
+1. Metadata routing by known profiles.
+2. Bounded safe format detection (magic/header, encoding and structured parsing) independent of extension.
+3. Generic offline content detection for supported unknown text files, under explicit content-scan scope; no remote verification.
+4. Redacted observation with rule/version and evidence level; reference resolution and graph validation.
+5. Coverage report records unsupported formats, opaque files, parser limits and errors instead of claiming complete secret detection.
+
+All content-reading code and adapters must be Rust-first and meet ADR-006/007 isolation gates before enablement. No new dependencies, network paths or content reader introduced in this increment. Synthetic Rust tests prepared; compilation/execution pending.

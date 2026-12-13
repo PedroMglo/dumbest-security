@@ -2,26 +2,10 @@
 use ds_domain::{CandidateKind, ScanReport, SkipReason};
 use std::{path::{Component, Path, PathBuf}, time::Duration};
 
+pub mod profiles;
+
 pub fn classify(name: &str) -> Option<CandidateKind> {
-    use CandidateKind::*;
-    let n = name.to_ascii_lowercase();
-    if n == ".env" || n.starts_with(".env.") || n.ends_with(".env") {
-        return Some(ConfigurationCandidate);
-    }
-    if ["credentials","credentials.json","secrets.yaml","secrets.yml","authorized_keys",
-        "known_hosts","id_rsa","id_ed25519","id_ecdsa","id_dsa"].contains(&n.as_str()) {
-        return Some(SecurityFileCandidate);
-    }
-    Some(match n.rsplit_once('.')?.1 {
-        "kdbx" => PasswordVaultCandidate,
-        "crt" | "cer" => CertificateCandidate,
-        "pem" | "der" | "asc" => CryptoMaterialCandidate,
-        "key" => PrivateKeyCandidate,
-        "p12" | "pfx" => CryptoContainerCandidate,
-        "pub" => PublicKeyCandidate,
-        "gpg" => EncryptedOrKeyCandidate,
-        _ => return None,
-    })
+    profiles::classify_path(Path::new(name)).map(|p|p.kind)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -121,11 +105,17 @@ mod linux {
             if meta.file_type().is_symlink() { self.report.skip(SkipReason::Symlink); return; }
             if device.is_some_and(|d| d != meta.dev()) { self.report.skip(SkipReason::DeviceBoundary); return; }
             if meta.is_file() {
-                if let Some(kind) = classify(&name.to_string_lossy()).filter(|_| self.seen_candidates.insert(path.to_owned())) {
-                    self.report.candidates.push(Candidate {
-                        path_hex: path_hex(path.as_os_str().as_bytes()), kind,
-                        size_bytes: meta.len(), evidence: Evidence::FilenameOnly,
-                    });
+                self.report.regular_file_visits += 1;
+                if let Some(profile) = profiles::classify_path(path) {
+                    if self.seen_candidates.insert(path.to_owned()) {
+                        self.report.candidates.push(Candidate {
+                            path_hex: path_hex(path.as_os_str().as_bytes()), kind: profile.kind,
+                            profile_id: profile.id.to_owned(),
+                            size_bytes: meta.len(), evidence: Evidence::FilenameOnly,
+                        });
+                    }
+                } else {
+                    self.report.unmatched_regular_file_visits += 1;
                 }
                 return;
             }
@@ -163,6 +153,7 @@ mod linux {
         }
         paths.sort(); paths.dedup();
         for path in paths { walker.target(&path); }
+        walker.report.profile_registry_version = profiles::REGISTRY_VERSION;
         walker.report.normalize();
         Ok(walker.report)
     }
