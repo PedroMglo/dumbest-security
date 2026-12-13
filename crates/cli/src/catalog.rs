@@ -12,16 +12,9 @@ pub fn snapshot(report: &ScanReport, start: &str) -> Option<Snapshot> {
     Snapshot::from_graph(ds_domain::coverage::Summary::from_scan(report)?, &graph)
 }
 
-fn read_snapshot_pipe() -> Option<ValidatedGraph> {
+fn read_snapshot_pipe(guard: &OfflineGuard) -> Option<ValidatedGraph> {
     use std::io::Read;
-    if !std::fs::read_link("/proc/self/fd/0")
-        .ok()?
-        .as_os_str()
-        .as_encoded_bytes()
-        .starts_with(b"pipe:[")
-    {
-        return None;
-    }
+    guard.restrict_to_snapshot_pipe().ok()?;
     let mut bytes = Vec::new();
     std::io::stdin()
         .lock()
@@ -204,7 +197,7 @@ pub fn query(
     let (cmd, g, domain, mode) = if cmd == "from-snapshot" {
         (
             args.next()?.into_string().ok()?,
-            read_snapshot_pipe()?,
+            read_snapshot_pipe(guard)?,
             DOMAIN.to_owned(),
             ValidationMode::Catalog,
         )

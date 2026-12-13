@@ -152,6 +152,19 @@ impl OfflineGuard {
         linux::memory_only()?;
         Ok(MemoryGuard(std::marker::PhantomData))
     }
+    /// Irreversible guard for a standalone metadata query. Install before
+    /// reading any bytes from the anonymous input pipe. Discard on failure.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn restrict_to_snapshot_pipe(&self) -> Result<(), GuardError> {
+        let stdin =
+            std::fs::read_link("/proc/self/fd/0").map_err(|_| GuardError::StartupDescriptors)?;
+        if !stdin.as_os_str().as_encoded_bytes().starts_with(b"pipe:[") {
+            return Err(GuardError::StartupDescriptors);
+        }
+        linux::bound_worker()?;
+        let _seed = std::collections::hash_map::RandomState::new();
+        linux::snapshot_pipe()
+    }
     pub fn mounts(&self) -> &MountPolicy {
         &self.mounts
     }
@@ -302,16 +315,89 @@ mod linux {
     const ALLOW: u32 = 0x7fff0000;
     const ERRNO_EPERM: u32 = 0x00050000 | libc::EPERM as u32;
 
-    pub(super) fn unix_only() -> Result<(), GuardError> {
-        // libseccomp scmp_arg_cmp. Restrict socket creation to AF_UNIX even
-        // during peer selection, before installing the connected-only policy.
-        #[repr(C)]
-        struct Comparison {
-            arg: u32,
-            op: u32,
-            datum_a: u64,
-            datum_b: u64,
+    // libseccomp scmp_arg_cmp
+    #[repr(C)]
+    struct Comparison {
+        arg: u32,
+        op: u32,
+        datum_a: u64,
+        datum_b: u64,
+    }
+
+    pub(super) fn snapshot_pipe() -> Result<(), GuardError> {
+        const EQ: u32 = 4; // SCMP_CMP_EQ
+        const MASKED_EQ: u32 = 7; // SCMP_CMP_MASKED_EQ
+        let ctx = build_filter(
+            ERRNO_EPERM,
+            ALLOW,
+            &[
+                "brk",
+                "munmap",
+                "mremap",
+                "madvise",
+                "futex",
+                "rt_sigreturn",
+                "exit",
+                "exit_group",
+            ],
+            &[],
+        )?;
+        let allow = |syscall: i64, cmp: &[Comparison]| {
+            // SAFETY: libseccomp copies the initialized predicate array.
+            if unsafe {
+                seccomp_rule_add_array(
+                    ctx.0,
+                    ALLOW,
+                    syscall as i32,
+                    cmp.len() as u32,
+                    cmp.as_ptr().cast(),
+                )
+            } != 0
+            {
+                return Err(GuardError::FilterUnavailable);
+            }
+            Ok(())
+        };
+        for (syscall, fd) in [
+            (libc::SYS_read, 0),
+            (libc::SYS_write, 1),
+            (libc::SYS_write, 2),
+        ] {
+            allow(
+                syscall,
+                &[Comparison {
+                    arg: 0,
+                    op: EQ,
+                    datum_a: fd,
+                    datum_b: 0,
+                }],
+            )?;
         }
+        // Large graph vectors may need anonymous allocator mappings. No
+        // file-backed, executable or shared mappings in this reader.
+        allow(
+            libc::SYS_mmap,
+            &[
+                Comparison {
+                    arg: 2,
+                    op: MASKED_EQ,
+                    datum_a: libc::PROT_EXEC as u64,
+                    datum_b: 0,
+                },
+                Comparison {
+                    arg: 3,
+                    op: EQ,
+                    datum_a: (libc::MAP_ANONYMOUS | libc::MAP_PRIVATE) as u64,
+                    datum_b: 0,
+                },
+            ],
+        )?;
+        activate(ctx)
+    }
+
+    pub(super) fn unix_only() -> Result<(), GuardError> {
+        // Restrict socket creation to AF_UNIX even during peer selection,
+        // before installing the connected-only policy.
         let cmp = Comparison {
             arg: 0,
             op: 1,
@@ -514,6 +600,15 @@ mod linux {
         required: &[&str],
         optional: &[&str],
     ) -> Result<(), GuardError> {
+        activate(build_filter(default, action, required, optional)?)
+    }
+
+    fn build_filter(
+        default: u32,
+        action: u32,
+        required: &[&str],
+        optional: &[&str],
+    ) -> Result<Context, GuardError> {
         // SAFETY: documented libseccomp API, null checked before use.
         let raw = unsafe { seccomp_init(default) };
         if raw.is_null() {
@@ -537,7 +632,7 @@ mod linux {
                 }
             }
         }
-        activate(ctx)
+        Ok(ctx)
     }
 
     fn activate(ctx: Context) -> Result<(), GuardError> {

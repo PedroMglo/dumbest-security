@@ -14,3 +14,7 @@ workspace = true
 [[test]]
 name = "kernel_guard"
 harness = false
+
+[[test]]
+name = "snapshot_pipe"
+harness = false

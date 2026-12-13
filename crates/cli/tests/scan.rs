@@ -1131,3 +1131,50 @@ fn reconcile_scoped_locations_without_leaking_paths_or_promoting_gaps() {
     assert_eq!(rest["items"].as_array().unwrap().len(), 3);
     assert_eq!(rest["items"][0]["second"]["occurrence"], "occ.00100");
 }
+
+#[test]
+fn guarded_snapshot_reader_handles_maximum_graph_and_rejects_overflow() {
+    use std::{io::Write, process::Stdio};
+    let n = ds_domain::snapshot::MAX_PROFILES;
+    let request = |count: usize| {
+        let value = serde_json::json!({"schema_version":1,
+        "started_ns":1700000000000000000i64,"completed_ns":1700000000001000000i64,
+        "profiles":vec!["structured-config";count],"summary":{
+            "schema_version":1,"profile_registry_version":2,"mode":"metadata_summary",
+            "visited":count,"regular_file_visits":count,"unmatched_regular_file_visits":0,
+            "unique_candidates":count,"skipped":{},"complete_within_requested_scope":true,"content_examined":false
+        }});
+        serde_json::to_vec(&value).unwrap()
+    };
+    let invoke = |data: &[u8]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dumbest-security"))
+            .args(["from-snapshot", "catalog"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = child.stdin.take().unwrap().write_all(data);
+        child.wait_with_output().unwrap()
+    };
+    let ok = invoke(&request(n));
+    assert!(
+        ok.status.success(),
+        "status {:?} {}",
+        ok.status,
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let out: serde_json::Value = serde_json::from_slice(&ok.stdout).unwrap();
+    assert_eq!(
+        out["result"]["page"]["items"].as_array().unwrap().len(),
+        100
+    );
+    let mut oversized = request(1);
+    oversized.resize(ds_domain::snapshot::MAX_BYTES + 1, b' ');
+    for payload in [request(n + 1), oversized] {
+        let out = invoke(&payload);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        assert_eq!(out.stderr, b"{\"error\":\"query_failed\"}\n");
+    }
+}
