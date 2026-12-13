@@ -2,6 +2,7 @@
 //! Native catalog widget with bundled fonts. No windowing, clipboard,
 //! navigation, persistence, file loading or external resource integration.
 mod overview;
+mod temporal;
 use ds_sdk::{Direction, Filter, Limits, NodeKind, Session};
 use egui::{Color32, RichText};
 
@@ -10,6 +11,7 @@ pub enum View {
     Overview,
     Lineage,
     Impact,
+    Timeline,
     Review,
 }
 
@@ -21,6 +23,7 @@ pub struct Explorer<'a> {
     kind: Option<NodeKind>,
     selected: Option<String>,
     view: View,
+    temporal: temporal::Comparison<'a>,
     at: String,
     review: Option<ds_sdk::Review>,
     review_at: String,
@@ -35,13 +38,29 @@ impl<'a> Explorer<'a> {
             kind: None,
             selected: None,
             view: View::Overview,
+            temporal: Default::default(),
             at: String::new(),
             review: None,
             review_at: String::new(),
         }
     }
 
+    pub fn compare(&mut self, start: &str, end: &str, known: Option<&str>) -> bool {
+        if !self.temporal.set([start, end, known.unwrap_or("")]) {
+            return false;
+        }
+        let Some(id) = self.selected.as_deref() else {
+            return false;
+        };
+        self.temporal.run(&self.session, id)
+    }
+
+    pub fn comparison(&self) -> Option<&ds_sdk::ImpactDiff> {
+        self.temporal.result()
+    }
+
     pub fn select(&mut self, id: &str) -> bool {
+        self.temporal.clear();
         if self
             .session
             .lineage(
@@ -119,6 +138,7 @@ impl<'a> Explorer<'a> {
                 ui.horizontal_wrapped(|ui| {
                     for id in [&f.subject_id, &f.related_id].into_iter().flatten() {
                         if ui.button(id).clicked() {
+                            self.temporal.clear();
                             self.selected = Some(id.clone());
                             self.view = View::Lineage;
                             self.at.clear();
@@ -224,6 +244,7 @@ impl<'a> Explorer<'a> {
                             .selectable_label(is_selected, RichText::new(&n.id).monospace())
                             .clicked()
                         {
+                            self.temporal.clear();
                             self.selected = Some(n.id.clone());
                             if matches!(self.view, View::Overview | View::Review) {
                                 self.view = View::Lineage;
@@ -247,10 +268,11 @@ impl<'a> Explorer<'a> {
                 });
             });
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut self.view, View::Overview, "Overview");
                 ui.selectable_value(&mut self.view, View::Lineage, "Lineage");
                 ui.selectable_value(&mut self.view, View::Impact, "Impact");
+                ui.selectable_value(&mut self.view, View::Timeline, "Timeline");
                 ui.selectable_value(&mut self.view, View::Review, "Review");
             });
             ui.separator();
@@ -284,6 +306,12 @@ impl<'a> Explorer<'a> {
             };
             let response = match self.view {
                 View::Review | View::Overview => return,
+                View::Timeline => {
+                    if let Some(next) = self.temporal.show(ui, &self.session, id) {
+                        self.select(&next);
+                    }
+                    return;
+                }
                 View::Impact => {
                     ui.label("Potential impact across all recorded evidence");
                     self.session.impact(id, limits)
@@ -326,6 +354,7 @@ impl<'a> Explorer<'a> {
                     ui.horizontal(|ui| {
                         ui.monospace(format!("{:02} hops", n.min_hops));
                         if ui.button(&n.id).clicked() {
+                            self.temporal.clear();
                             self.selected = Some(n.id);
                         }
                         if n.confirmed_path_found {

@@ -49,3 +49,7 @@ The example gains an inferred path to workload.demo. Add `--known-at 2025-12-31T
 Both endpoints use the same observation cutoff, defaulting to the end of the interval. Validity includes the start and excludes the end. A missing start defaults to the observation. Structural links are undated snapshot context throughout. This comparison cannot reconstruct historical node populations or detect a dependency that appeared and disappeared between endpoints. Use timeline for transient assertions.
 
 Gained and lost refer to graph reachability only. Changed means a different minimum distance or confirmed path flag. Inspect before and after links for evidence changes. If either search exceeds a limit the three lists are suppressed and traversal_complete is false. Coverage can remain partial even when traversal finishes.
+
+### Desktop comparison
+
+Select a catalog item and open Timeline. Enter Start and End as RFC3339 timestamps and optionally set Known at. Compare displays changes in potential impact and up to 100 assertions, with confidence, validity and observation times. Use a related item button to change the selection. Editing the interval or switching items clears the previous result. The widget caps each search at five hops, 65 nodes and 512 steps. A limit warning replaces the change counts when either traversal is truncated. Tests render five views at 580 and 960 pixels wide without a window or external platform commands. A native window backend, keyboard and accessibility review still require separate work.

@@ -26,23 +26,52 @@ fn main() {
         use ds_desktop::View;
         assert!(!explorer.evaluate("invalid"));
         assert!(explorer.evaluate("2026-01-02T00:00:00Z"));
-        for view in [View::Overview, View::Lineage, View::Impact, View::Review] {
-            explorer.set_view(view);
-            let output = ctx.run(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(960., 640.),
-                    )),
-                    ..Default::default()
-                },
-                |ctx| explorer.show(ctx),
-            );
-            assert!(output.platform_output.commands.is_empty());
-            assert!(!ctx
-                .tessellate(output.shapes, output.pixels_per_point)
-                .is_empty());
+        let (a, b) = ("2025-12-31T23:59:59Z", "2026-01-01T00:00:00Z");
+        assert!(explorer.comparison().is_none());
+        for invalid in [
+            "file:///tmp/x",
+            "<script>",
+            "2026-02-29T00:00:00Z",
+            &"x".repeat(4096),
+        ] {
+            assert!(explorer.compare(a, b, None));
+            assert!(!explorer.compare(a, b, Some(invalid)));
+            assert!(explorer.comparison().is_none());
         }
+        assert!(!explorer.compare(b, a, None));
+        assert!(explorer.compare(a, b, Some(a)));
+        assert!(explorer.comparison().unwrap().gained.is_empty());
+        assert!(explorer.compare(a, b, None));
+        if id == "asset.a" {
+            assert_eq!(explorer.comparison().unwrap().gained, ["workload.demo"]);
+        }
+        for view in [
+            View::Overview,
+            View::Lineage,
+            View::Impact,
+            View::Timeline,
+            View::Review,
+        ] {
+            for width in [580., 960.] {
+                explorer.set_view(view);
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 640.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| explorer.show(ctx),
+                );
+                assert!(output.platform_output.commands.is_empty());
+                assert!(!ctx
+                    .tessellate(output.shapes, output.pixels_per_point)
+                    .is_empty());
+            }
+        }
+        assert!(explorer.select("asset.a"));
+        assert!(explorer.comparison().is_none());
     }
 }
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
