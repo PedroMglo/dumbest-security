@@ -517,6 +517,12 @@ fn history_matches_scoped_locations_across_reordering_and_preserves_partial_cove
     let b = root.join("b.env");
     fs::write(&b, b"synthetic").unwrap();
     fs::write(root.join("c.pem"), b"synthetic").unwrap();
+    for target in [&f.0, &k, &k.join("catalog.key"), Path::new(db)] {
+        let rejected = save("overlap", &[target]);
+        assert_eq!(rejected.status.code(), Some(1));
+        assert_eq!(rejected.stderr, b"{\"error\":\"unsafe_catalog_scope\"}\n");
+        assert!(rejected.stdout.is_empty());
+    }
     let first = save("a", &[&root]);
     assert!(first.status.success());
     assert_eq!(
@@ -541,6 +547,25 @@ fn history_matches_scoped_locations_across_reordering_and_preserves_partial_cove
     assert!(save("other", &[&b]).status.success());
     assert_eq!(
         cli(&["diff", db, keys, "lab", "a", "other"]).status.code(),
+        Some(1)
+    );
+    let t = query(&["trace", db, keys, "lab", "a", "occ.00000"]);
+    assert_eq!(t["observations"].as_array().unwrap().len(), 3);
+    assert_eq!(t["observations"][1]["occurrence"], "occ.00001");
+    assert_eq!(
+        t["observations"][1]["changed_size_or_profile_from_anchor"],
+        true
+    );
+    assert!(!t.to_string().contains("location_tag"));
+    assert!(!t.to_string().contains("b.env"));
+    let t = query(&["trace", db, keys, "lab", "a", "occ.00001", "1"]);
+    assert_eq!(t["observations"][0]["occurrence"], serde_json::Value::Null);
+    assert_eq!(t["observations"][1]["complete"], false);
+    assert_eq!(t["absence_is_not_proof"], true);
+    assert_eq!(
+        cli(&["trace", db, keys, "lab", "a", "occ.01"])
+            .status
+            .code(),
         Some(1)
     );
     let page = query(&["history", db, keys, "lab", "2"]);

@@ -33,6 +33,18 @@ impl Selection {
             run,
         })
     }
+    pub fn separate(&self, targets: &[PathBuf]) -> bool {
+        let Ok(cwd) = std::env::current_dir() else {
+            return false;
+        };
+        targets.iter().all(|target| {
+            ds_discovery::normalize(target, &cwd).is_some_and(|p| {
+                [&self.dir, &self.keys]
+                    .iter()
+                    .all(|d| !p.starts_with(d) && !d.starts_with(&p))
+            })
+        })
+    }
     pub fn save(
         &self,
         guard: &OfflineGuard,
@@ -71,11 +83,29 @@ pub fn query(
     mut args: impl Iterator<Item = OsString>,
 ) -> Option<Value> {
     use ds_domain::graph::{decode, ValidationMode};
-    if matches!(cmd, "verify" | "copy" | "history" | "diff" | "coverage") {
+    if matches!(
+        cmd,
+        "trace" | "verify" | "copy" | "history" | "diff" | "coverage"
+    ) {
         let dir = PathBuf::from(args.next()?);
         let keys = PathBuf::from(args.next()?);
         let domain = args.next()?.into_string().ok()?;
         let mut db = SqliteGraphCatalog::local(guard, &dir, &keys, &domain, false).ok()?;
+        if cmd == "trace" {
+            let anchor = RunId::parse(args.next()?.to_str()?)?;
+            let occurrence = args.next()?.into_string().ok()?;
+            let after = match args.next() {
+                None => 0,
+                Some(n) => n.to_str()?.parse().ok()?,
+            };
+            if args.next().is_some() {
+                return None;
+            }
+            return Some(
+                json!({"schema_version":1,"absence_is_not_proof":true,"same_path_only":true,
+                "observations":db.trace(&anchor,&occurrence,after).ok()?}),
+            );
+        }
         if cmd == "history" {
             let after = match args.next() {
                 None => 0,

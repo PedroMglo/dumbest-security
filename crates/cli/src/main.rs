@@ -22,6 +22,7 @@ fn main() -> std::process::ExitCode {
   init-key KEY_DIR
   history ABS_DIR KEY_DIR DOMAIN [AFTER_SEQUENCE]
   coverage ABS_DIR KEY_DIR DOMAIN RUN
+  trace ABS_DIR KEY_DIR DOMAIN RUN OCCURRENCE [AFTER_SEQUENCE]
   diff ABS_DIR KEY_DIR DOMAIN FIRST SECOND
   verify ABS_DIR KEY_DIR DOMAIN
   copy ABS_DIR KEY_DIR DOMAIN NEW_DIR NEW_KEY_DIR
@@ -89,7 +90,7 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         return std::process::ExitCode::SUCCESS;
     }
     if let Some(
-        command @ ("plan" | "find" | "catalog" | "lineage" | "review" | "impact" | "demo"
+        command @ ("trace" | "plan" | "find" | "catalog" | "lineage" | "review" | "impact" | "demo"
         | "verify" | "copy" | "coverage" | "history" | "diff"),
     ) = cmd.to_str()
     {
@@ -161,6 +162,12 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
     let Ok(guard) = ds_isolation::OfflineGuard::enter() else {
         return error("offline_guard_unavailable");
     };
+    if save
+        .as_ref()
+        .is_some_and(|selection| !selection.separate(&targets))
+    {
+        return error("unsafe_catalog_scope");
+    }
     if plan {
         let Ok(cwd) = std::env::current_dir() else {
             return error("invalid_working_directory");

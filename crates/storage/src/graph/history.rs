@@ -31,6 +31,14 @@ pub struct Difference {
     pub absence_is_not_proof: bool,
 }
 
+#[derive(Serialize)]
+pub struct LocationObservation {
+    sequence: i64,
+    run: String,
+    complete: bool,
+    occurrence: Option<String>,
+    changed_size_or_profile_from_anchor: Option<bool>,
+}
 fn tag<'a>(
     key: &[u8],
     purpose: &'a [u8],
@@ -215,6 +223,66 @@ impl SqliteGraphCatalog {
             });
         }
         Ok(result)
+    }
+
+    /// One location across comparable scopes. No raw path or stable tag
+    /// leaves storage. A missing row is not a deletion or a version event.
+    pub fn trace(
+        &mut self,
+        anchor: &RunId,
+        occurrence: &str,
+        after: i64,
+    ) -> Result<Vec<LocationObservation>, StorageError> {
+        let ordinal = occurrence
+            .strip_prefix("occ.")
+            .and_then(|v| v.parse::<u32>().ok())
+            .ok_or(InvalidRecord)?;
+        if after < 0 || ordinal >= 19999 || occurrence != format!("occ.{ordinal:05}") {
+            return Err(InvalidRecord);
+        }
+        let base = self.coverage(anchor)?.ok_or(InvalidRecord)?;
+        if u64::from(ordinal) >= base.unique_candidates {
+            return Err(InvalidRecord);
+        }
+        let mut stmt = self
+            .connection
+            .prepare(
+                "SELECT h.sequence,h.snapshot_id,h.summary,b.ordinal,
+                a.size_bytes<>b.size_bytes OR a.profile<>b.profile
+             FROM history origin JOIN locations a ON a.snapshot_id=origin.snapshot_id
+             JOIN history h ON h.scope=origin.scope AND h.domain_id=origin.domain_id
+             LEFT JOIN locations b ON b.snapshot_id=h.snapshot_id AND b.location_tag=a.location_tag
+             WHERE origin.snapshot_id=?1 AND origin.domain_id=?2 AND a.ordinal=?3 AND h.sequence>?4
+             ORDER BY h.sequence LIMIT 100",
+            )
+            .map_err(|_| Corrupt)?;
+        let mut rows = stmt
+            .query(params![anchor.as_str(), self.domain, ordinal, after])
+            .map_err(|_| Corrupt)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().map_err(|_| Corrupt)? {
+            let run: String = row.get(1).map_err(|_| Corrupt)?;
+            RunId::parse(&run).ok_or(Corrupt)?;
+            let s =
+                Summary::decode(&row.get::<_, Vec<u8>>(2).map_err(|_| Corrupt)?).ok_or(Corrupt)?;
+            let same = s.profile_registry_version == base.profile_registry_version;
+            let position: Option<u32> = row.get(3).map_err(|_| Corrupt)?;
+            if position.is_some_and(|p| u64::from(p) >= s.unique_candidates) {
+                return Err(Corrupt);
+            }
+            out.push(LocationObservation {
+                sequence: row.get(0).map_err(|_| Corrupt)?,
+                run,
+                complete: s.complete_within_requested_scope,
+                occurrence: position.map(|p| format!("occ.{p:05}")),
+                changed_size_or_profile_from_anchor: if same {
+                    row.get(4).map_err(|_| Corrupt)?
+                } else {
+                    None
+                },
+            });
+        }
+        Ok(out)
     }
 
     pub fn difference(
