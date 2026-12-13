@@ -16,6 +16,7 @@ fn isolated_broker_rejects_noncanonical_data_and_conflicts() {
     assert!(pg.sql(include_str!(
         "../../../migrations/postgres/0003_coverage.sql"
     )));
+    assert!(pg.sql(include_str!("../../../migrations/postgres/0004_scan.sql")));
     let invoke = |op: &str, id: &str, body: &[u8]| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_ds-pg-store"))
             .env_clear()
@@ -82,6 +83,40 @@ fn isolated_broker_rejects_noncanonical_data_and_conflicts() {
     refused("get", "1", b"");
     std::fs::set_permissions(&endpoint, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(invoke("get", "1", b"").status.success());
+    let projection = serde_json::json!({"schema_version":1,
+    "started_ns":1700000000000000000i64,"completed_ns":1700000000001000000i64,
+    "profiles":["dotenv"],"summary":{
+        "schema_version":1,"profile_registry_version":2,"mode":"metadata_summary",
+        "visited":1,"regular_file_visits":1,"unmatched_regular_file_visits":0,
+        "unique_candidates":1,"skipped":{},"complete_within_requested_scope":true,"content_examined":false
+    }});
+    let body = serde_json::to_vec(&projection).unwrap();
+    for _ in 0..2 {
+        assert!(invoke("put-scan", "10", &body).status.success());
+    }
+    let read = invoke("get-scan", "10", b"");
+    assert!(read.status.success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&read.stdout).unwrap(),
+        projection
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&invoke("get", "10", b"").stdout).unwrap(),
+        projection["summary"]
+    );
+    let mut invalid = projection.clone();
+    invalid["profiles"] = serde_json::json!(["SYNTHETIC-CANARY"]);
+    refused("put-scan", "11", &serde_json::to_vec(&invalid).unwrap());
+    refused("get", "11", b"");
+    invalid["profiles"] = serde_json::json!(["archive"]);
+    refused("put-scan", "10", &serde_json::to_vec(&invalid).unwrap());
+    refused("put-scan", "1", &body);
+    refused("get-scan", "1", b"");
+    assert!(pg.sql("GRANT DELETE ON ds_private.scan_v1 TO ds_coverage"));
+    refused("get-scan", "10", b"");
+    assert!(pg.sql("REVOKE DELETE ON ds_private.scan_v1 FROM ds_coverage"));
+    assert!(pg.sql("UPDATE ds_private.scan_v1 SET projection='bad'::bytea WHERE run_id=10"));
+    refused("get-scan", "10", b"");
     assert!(pg.sql("GRANT UPDATE ON ds_private.coverage_v1 TO ds_coverage"));
     refused("get", "1", b"");
     assert!(pg.sql("REVOKE UPDATE ON ds_private.coverage_v1 FROM ds_coverage"));

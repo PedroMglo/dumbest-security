@@ -1,4 +1,4 @@
-//! Single-purpose local coverage persistence. This executable is never
+//! Local typed coverage and synthetic scan persistence. This executable is never
 //! linked into discovery. No DSN, DNS, password, file import or TCP mode.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod worker;

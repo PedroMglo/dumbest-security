@@ -1,5 +1,6 @@
 use ds_domain::{
     coverage::{CoverageReader, Summary},
+    snapshot::{Snapshot, SnapshotReader, MAX_BYTES},
     RunId,
 };
 use std::{
@@ -25,6 +26,15 @@ const INSERT: &str = "INSERT INTO ds_private.coverage_v1(run_id,summary)
     VALUES ($1,$2) ON CONFLICT DO NOTHING";
 const READ: &str = "SELECT summary FROM ds_private.coverage_v1 WHERE run_id=$1";
 
+const SCAN_PERMISSIONS: &str = "SELECT
+    NOT has_table_privilege('ds_private.scan_v1','UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    AND has_table_privilege('ds_private.scan_v1','INSERT')
+    AND has_table_privilege('ds_private.scan_v1','SELECT')";
+const INSERT_SCAN: &str = "INSERT INTO ds_private.scan_v1(run_id,projection)
+    VALUES ($1,$2) ON CONFLICT DO NOTHING";
+const READ_SCAN: &str = "SELECT s.projection,c.summary FROM ds_private.scan_v1 s
+    JOIN ds_private.coverage_v1 c USING(run_id) WHERE s.run_id=$1";
+
 struct Broker {
     rt: Runtime,
     client: Client,
@@ -48,8 +58,32 @@ impl CoverageReader for Broker {
     }
 }
 
+impl SnapshotReader for Broker {
+    type Error = ();
+    fn read_snapshot(&mut self, run: &RunId) -> Result<Option<Snapshot>, ()> {
+        let id = number(run).ok_or(())?;
+        let row = self
+            .rt
+            .block_on(self.client.query_opt(READ_SCAN, &[&id]))
+            .map_err(|_| ())?;
+        row.map(|r| {
+            let scan = Snapshot::decode(r.try_get::<_, &[u8]>(0).map_err(|_| ())?).ok_or(())?;
+            let summary = Summary::decode(r.try_get::<_, &[u8]>(1).map_err(|_| ())?).ok_or(())?;
+            if scan.summary() != &summary {
+                return Err(());
+            }
+            Ok(scan)
+        })
+        .transpose()
+    }
+}
 impl Broker {
-    fn connect(rt: Runtime, stream: tokio::net::UnixStream, database: &str) -> Option<Self> {
+    fn connect(
+        rt: Runtime,
+        stream: tokio::net::UnixStream,
+        database: &str,
+        scan: bool,
+    ) -> Option<Self> {
         let mut config = Config::new();
         config
             .user("ds_coverage")
@@ -62,11 +96,24 @@ impl Broker {
                 let _ = connection.await;
             });
             let row = client.query_one(PREFLIGHT, &[]).await.ok()?;
-            row.try_get::<_, bool>(0).ok()?.then_some(client)
+            if !row.try_get::<_, bool>(0).ok()? {
+                return None;
+            }
+            if scan
+                && !client
+                    .query_one(SCAN_PERMISSIONS, &[])
+                    .await
+                    .ok()?
+                    .try_get::<_, bool>(0)
+                    .ok()?
+            {
+                return None;
+            }
+            Some(client)
         })?;
         Some(Self { rt, client })
     }
-    fn put(&mut self, run: &RunId, summary: &Summary) -> Option<()> {
+    fn put(&mut self, run: &RunId, summary: &Summary, scan: Option<&Snapshot>) -> Option<()> {
         let n = number(run)?;
         // Project again into a fresh canonical record. Never send input bytes.
         let bytes = serde_json::to_vec(summary).ok()?;
@@ -76,6 +123,19 @@ impl Broker {
             let old = tx.query_one(READ, &[&n]).await.ok()?;
             if old.try_get::<_, &[u8]>(0).ok()? != bytes {
                 return None;
+            }
+            if let Some(scan) = scan {
+                if scan.summary() != summary {
+                    return None;
+                }
+                let projection = serde_json::to_vec(scan).ok()?;
+                tx.execute(INSERT_SCAN, &[&n, &projection]).await.ok()?;
+                let row = tx.query_one(READ_SCAN, &[&n]).await.ok()?;
+                if row.try_get::<_, &[u8]>(0).ok()? != projection
+                    || row.try_get::<_, &[u8]>(1).ok()? != bytes
+                {
+                    return None;
+                }
             }
             tx.commit().await.ok()
         })
@@ -108,9 +168,11 @@ fn sealed() -> bool {
 
 pub fn run() -> Option<serde_json::Value> {
     let mut args = std::env::args_os().skip(1);
-    let put = match args.next()?.to_str()? {
-        "put" => true,
-        "get" => false,
+    let (put, scan) = match args.next()?.to_str()? {
+        "put" => (true, false),
+        "get" => (false, false),
+        "put-scan" => (true, true),
+        "get-scan" => (false, true),
         _ => return None,
     };
     let dir = PathBuf::from(args.next()?);
@@ -157,17 +219,38 @@ pub fn run() -> Option<serde_json::Value> {
     if !sealed() {
         return None;
     }
-    let record = if put {
-        let mut bytes = Vec::new();
-        io::stdin().lock().take(4097).read_to_end(&mut bytes).ok()?;
+    let mut bytes = Vec::new();
+    if put {
+        let cap = if scan { MAX_BYTES } else { 4096 };
+        io::stdin()
+            .lock()
+            .take((cap + 1) as u64)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() > cap {
+            return None;
+        }
+    }
+    let record = if put && scan {
+        Some(Snapshot::decode(&bytes)?)
+    } else {
+        None
+    };
+    let summary = if put && !scan {
         Some(Summary::decode(&bytes)?)
     } else {
         None
     };
-    let mut db = Broker::connect(rt, socket, &database)?;
-    if let Some(summary) = record {
-        db.put(&run, &summary)?;
+    drop(bytes);
+    let mut db = Broker::connect(rt, socket, &database, scan)?;
+    if put {
+        let counts = summary
+            .as_ref()
+            .or_else(|| record.as_ref().map(Snapshot::summary))?;
+        db.put(&run, counts, record.as_ref())?;
         Some(serde_json::json!({"stored":true}))
+    } else if scan {
+        serde_json::to_value(db.read_snapshot(&run).ok()??).ok()
     } else {
         serde_json::to_value(db.coverage(&run).ok()??).ok()
     }

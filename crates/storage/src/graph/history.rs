@@ -1,7 +1,8 @@
 //! Immutable scan history. Link only identical path bytes within one
 //! encrypted catalog. A path is neither file identity nor credential identity.
-use super::{insert_on, SqliteGraphCatalog};
+use super::{insert_on, GraphStoragePort, SqliteGraphCatalog};
 use crate::StorageError::{self, Conflict, Corrupt, InvalidRecord, Unavailable};
+use ds_domain::snapshot::{Snapshot, SnapshotReader};
 use ds_domain::{
     coverage::{CoverageReader, Summary},
     graph::{self, Method, ValidatedGraph, ValidationMode},
@@ -308,6 +309,20 @@ impl SqliteGraphCatalog {
             only_in_second: b.unique_candidates.checked_sub(shared).ok_or(Corrupt)?,
             absence_is_not_proof: true,
         })
+    }
+}
+impl SnapshotReader for SqliteGraphCatalog {
+    type Error = StorageError;
+    fn read_snapshot(&mut self, run: &RunId) -> Result<Option<Snapshot>, StorageError> {
+        if self.domain != ds_domain::snapshot::DOMAIN {
+            return Err(InvalidRecord);
+        }
+        let Some(graph) = self.load_graph(run)? else {
+            return Ok(None);
+        };
+        self.check_history(run, &graph)?;
+        let summary = self.coverage(run)?.ok_or(Corrupt)?;
+        Ok(Some(Snapshot::from_graph(summary, &graph).ok_or(Corrupt)?))
     }
 }
 impl CoverageReader for SqliteGraphCatalog {

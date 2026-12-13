@@ -2,10 +2,8 @@
 //! Opaque indices refer to canonical candidate order within that snapshot.
 use crate::profiles::{PROFILES, REGISTRY_VERSION};
 use ds_domain::{
-    graph::{
-        validate, Coverage, Graph, GraphError, Method, Node, Observation, ScanRun, SourceType,
-        ValidatedGraph, ValidationMode,
-    },
+    coverage::Summary,
+    graph::{GraphError, ValidatedGraph},
     ScanReport,
 };
 
@@ -21,55 +19,27 @@ pub fn snapshot(
     if report.candidates.len() >= 20_000 {
         return Err(GraphError::Limit);
     }
-    let mut graph = Graph {
-        schema_version: 1,
-        nodes: vec![Node::Source {
-            id: "source.scan".into(),
-            source_type: SourceType::Filesystem,
-            domain_id: domain.into(),
-        }],
-        scan_runs: vec![ScanRun {
-            id: "run.scan".into(),
-            source_id: "source.scan".into(),
-            started_at: start.into(),
-            completed_at: Some(end.into()),
-            coverage: if report.complete_within_requested_scope {
-                Coverage::Complete
-            } else {
-                Coverage::Partial
-            },
-        }],
-        observations: Vec::new(),
-        relationships: Vec::new(),
-    };
-    for (i, candidate) in report.candidates.iter().enumerate() {
-        let profile = PROFILES
+    if report.candidates.iter().any(|c| {
+        !PROFILES
             .iter()
-            .find(|p| p.id == candidate.profile_id && p.kind == candidate.kind)
-            .ok_or(GraphError::InvalidEvidence)?;
-        let id = format!("occ.{i:05}");
-        graph.nodes.push(Node::Occurrence {
-            id: id.clone(),
-            source_id: "source.scan".into(),
-            locator_id: format!("loc.{i:05}"),
-            version_id: None,
-        });
-        graph.observations.push(Observation {
-            id: format!("obs.{i:05}"),
-            scan_run_id: "run.scan".into(),
-            observed_at: end.into(),
-            method: Method::Filename,
-            subject_id: id,
-            rule_id: format!("profile.v{REGISTRY_VERSION}.{}", profile.id),
-        });
+            .any(|p| p.id == c.profile_id && p.kind == c.kind)
+    }) {
+        return Err(GraphError::InvalidEvidence);
     }
-    validate(graph, domain, ValidationMode::Catalog)
+    let summary = Summary::from_scan(report).ok_or(GraphError::InvalidEvidence)?;
+    ds_domain::snapshot::filename_graph(
+        &summary,
+        domain,
+        start,
+        end,
+        report.candidates.iter().map(|c| c.profile_id.as_str()),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ds_domain::{path_hex, Candidate, CandidateKind, Evidence, SkipReason};
+    use ds_domain::{graph::Node, path_hex, Candidate, CandidateKind, Evidence, SkipReason};
     #[test]
     fn partial_scan_never_invents_versions_or_accepts_unregistered_profiles() {
         let mut r = ScanReport {

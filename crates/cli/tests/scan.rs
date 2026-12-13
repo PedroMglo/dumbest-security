@@ -686,3 +686,71 @@ fn logical_quota_counts_unknown_visits_and_progress_is_redacted() {
         Some(1)
     );
 }
+
+#[test]
+fn snapshot_transport_roundtrip_keeps_only_typed_evidence() {
+    use std::{io::Write, os::unix::fs::DirBuilderExt, process::Stdio};
+    let f = Fixture::new();
+    let file = f.0.join("SYNTHETIC-CANARY.env");
+    fs::write(&file, b"SYNTHETIC-CANARY").unwrap();
+    let direct = run(&["--snapshot"], &[&file]);
+    assert!(direct.status.success());
+    let transport = |bytes: &[u8]| {
+        let mut p = Command::new(env!("CARGO_BIN_EXE_dumbest-security"))
+            .args(["from-snapshot", "catalog"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        p.stdin.take().unwrap().write_all(bytes).unwrap();
+        p.wait_with_output().unwrap()
+    };
+    let decoded = transport(&direct.stdout);
+    assert!(decoded.status.success());
+    let db = f.0.join("db");
+    fs::DirBuilder::new().mode(0o700).create(&db).unwrap();
+    let keys = f.keys();
+    let (path, key, d) = (
+        db.to_str().unwrap(),
+        keys.to_str().unwrap(),
+        "domain.synthetic",
+    );
+    assert!(run(&["--summary", "--save", path, key, d, "1"], &[&file])
+        .status
+        .success());
+    assert!(!run(&["--snapshot", "--save", path, key, d, "2"], &[&file])
+        .status
+        .success());
+    let saved = cli(&["snapshot", path, key, d, "1"]);
+    assert!(saved.status.success());
+    assert_eq!(
+        transport(&saved.stdout).stdout,
+        cli(&["catalog", path, key, d, "1"]).stdout
+    );
+    for bytes in [&direct.stdout, &saved.stdout] {
+        let text = std::str::from_utf8(bytes).unwrap();
+        assert!(
+            !text.contains("CANARY")
+                && !text.contains("location_tag")
+                && !text.contains("path")
+                && !text.contains("size_bytes")
+        );
+        let mut v: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        assert_eq!(v["profiles"], serde_json::json!(["dotenv"]));
+        for (field, val) in [
+            ("profiles", serde_json::json!(["SYNTHETIC-CANARY"])),
+            ("completed_ns", serde_json::json!(0)),
+            ("profiles", serde_json::json!([])),
+            ("path", serde_json::json!("SYNTHETIC-CANARY")),
+        ] {
+            let old = v.clone();
+            v[field] = val;
+            let bad = transport(&serde_json::to_vec(&v).unwrap());
+            assert_eq!(bad.status.code(), Some(1));
+            assert!(bad.stdout.is_empty());
+            assert_eq!(bad.stderr, b"{\"error\":\"query_failed\"}\n");
+            v = old;
+        }
+    }
+}

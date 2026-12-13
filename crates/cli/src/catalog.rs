@@ -6,6 +6,31 @@ use ds_storage::graph::{GraphStoragePort, SqliteGraphCatalog};
 use serde_json::{json, Value};
 use std::{ffi::OsString, path::PathBuf};
 
+use ds_domain::snapshot::{Snapshot, SnapshotReader, DOMAIN, MAX_BYTES};
+pub fn snapshot(report: &ScanReport, start: &str) -> Option<Snapshot> {
+    let graph = ds_discovery::projection::snapshot(report, DOMAIN, start, &now()).ok()?;
+    Snapshot::from_graph(ds_domain::coverage::Summary::from_scan(report)?, &graph)
+}
+
+fn read_snapshot_pipe() -> Option<ValidatedGraph> {
+    use std::io::Read;
+    if !std::fs::read_link("/proc/self/fd/0")
+        .ok()?
+        .as_os_str()
+        .as_encoded_bytes()
+        .starts_with(b"pipe:[")
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .lock()
+        .take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Snapshot::decode(&bytes)?.graph().ok()
+}
+
 pub fn now() -> String {
     chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).to_rfc3339()
 }
@@ -142,7 +167,22 @@ pub fn query(
         }
         return Some(json!({"schema_version":1,"verified":true}));
     }
-    let (cmd, g, domain, mode) = if cmd == "demo" {
+    if cmd == "snapshot" {
+        let s = Selection::parse(&mut args)?;
+        if args.next().is_some() || s.domain != DOMAIN {
+            return None;
+        }
+        let mut db = SqliteGraphCatalog::local(guard, &s.dir, &s.keys, DOMAIN, false).ok()?;
+        return Some(json!(db.read_snapshot(&s.run).ok()??));
+    }
+    let (cmd, g, domain, mode) = if cmd == "from-snapshot" {
+        (
+            args.next()?.into_string().ok()?,
+            read_snapshot_pipe()?,
+            DOMAIN.to_owned(),
+            ValidationMode::Catalog,
+        )
+    } else if cmd == "demo" {
         let fixture = include_bytes!("../../../fixtures/graph-v1.json");
         (
             args.next()?.into_string().ok()?,

@@ -1,4 +1,4 @@
-//! The sole portable coverage record. No free text, identifiers, path,
+//! The portable aggregate coverage record. No free text, identifiers, path,
 //! content, profile names or correlation material may cross this boundary.
 use crate::{ScanReport, SkipReason};
 use serde::{Deserialize, Serialize};

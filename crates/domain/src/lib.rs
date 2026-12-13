@@ -2,6 +2,7 @@
 //! First-party typed, sanitized candidate inventory; no secret values.
 pub mod coverage;
 pub mod graph;
+pub mod snapshot;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

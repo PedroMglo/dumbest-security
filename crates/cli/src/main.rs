@@ -21,12 +21,14 @@ fn main() -> std::process::ExitCode {
   profiles
   init-key KEY_DIR
   history ABS_DIR KEY_DIR DOMAIN [AFTER_SEQUENCE]
+  snapshot ABS_DIR KEY_DIR domain.synthetic RUN
+  from-snapshot catalog|identity|find|plan|lineage|impact|review [QUERY_ARGS...]
   coverage ABS_DIR KEY_DIR DOMAIN RUN
   trace ABS_DIR KEY_DIR DOMAIN RUN OCCURRENCE [AFTER_SEQUENCE]
   diff ABS_DIR KEY_DIR DOMAIN FIRST SECOND
   verify ABS_DIR KEY_DIR DOMAIN
   copy ABS_DIR KEY_DIR DOMAIN NEW_DIR NEW_KEY_DIR
-  scan [--plan | --summary] [--save ABS_DIR KEY_DIR DOMAIN RUN] [--no-recursive]
+  scan [--plan | --summary | --snapshot] [--save ABS_DIR KEY_DIR DOMAIN RUN] [--no-recursive]
        [--progress] [--max-bytes N] [--max-entries N] [--max-depth N] [--max-seconds S] [--] TARGET...
   catalog ABS_DIR KEY_DIR DOMAIN RUN [AFTER_ID]
   identity ABS_DIR KEY_DIR DOMAIN RUN OCCURRENCE
@@ -91,8 +93,9 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         return std::process::ExitCode::SUCCESS;
     }
     if let Some(
-        command @ ("identity" | "trace" | "plan" | "find" | "catalog" | "lineage" | "review"
-        | "impact" | "demo" | "verify" | "copy" | "coverage" | "history" | "diff"),
+        command @ ("from-snapshot" | "snapshot" | "identity" | "trace" | "plan" | "find"
+        | "catalog" | "lineage" | "review" | "impact" | "demo" | "verify" | "copy"
+        | "coverage" | "history" | "diff"),
     ) = cmd.to_str()
     {
         let Ok(guard) = ds_isolation::OfflineGuard::enter() else {
@@ -108,6 +111,7 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         return error("invalid_command");
     }
     let mut progress = false;
+    let mut snapshot = false;
     let mut summary = false;
     let mut save = None;
     let mut plan = false;
@@ -133,6 +137,7 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
                 Some(n) => limits.logical_bytes = n,
                 None => return error("invalid_limits"),
             },
+            Some("--snapshot") => snapshot = true,
             Some("--summary") => summary = true,
             Some("--plan") => plan = true,
             Some("--no-recursive") => recursive = false,
@@ -159,7 +164,8 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
             _ => targets.push(PathBuf::from(arg)),
         }
     }
-    if (plan && (save.is_some() || summary || progress))
+    if (snapshot && (save.is_some() || plan || summary))
+        || (plan && (save.is_some() || summary || progress))
         || targets.is_empty()
         || !limits.valid()
         || targets.len() > 1024
@@ -231,7 +237,15 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
                     return error(message);
                 }
             }
-            if summary {
+            if snapshot {
+                let Some(projection) = catalog::snapshot(&report, &start) else {
+                    return error("invalid_snapshot");
+                };
+                if serde_json::to_writer(std::io::stdout().lock(), &projection).is_err() {
+                    return error("serialization_failed");
+                }
+                println!();
+            } else if summary {
                 let Some(record) = ds_domain::coverage::Summary::from_scan(&report) else {
                     return error("invalid_summary");
                 };
