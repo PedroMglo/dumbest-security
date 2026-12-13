@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 #[path = "../../storage/tests/common/mod.rs"]
 mod common;
+#[path = "../../storage/tests/common/projection.rs"]
+mod contract;
 use common::Cluster;
 use ds_domain::{coverage::Summary, ScanReport};
 use std::{
@@ -71,6 +73,20 @@ fn isolated_broker_rejects_noncanonical_data_and_conflicts() {
     assert!(loaded.status.success());
     assert_eq!(Summary::decode(&loaded.stdout), Summary::decode(&first));
     assert!(pg.sql("DO $$ BEGIN IF (SELECT count(*) FROM ds_private.coverage_v1)<>1 THEN RAISE EXCEPTION 'count'; END IF; END $$"));
+    contract::exercise(|run, _, _, projection| {
+        use ds_domain::snapshot::Snapshot;
+        let id = run.as_str();
+        let body = serde_json::to_vec(projection).unwrap();
+        assert!(invoke("put-scan", id, &body).status.success());
+        let summary = invoke("get", id, b"");
+        let read = invoke("get-scan", id, b"");
+        assert!(summary.status.success() && read.status.success());
+        (
+            Summary::decode(&summary.stdout).unwrap(),
+            Snapshot::decode(&read.stdout).unwrap(),
+        )
+    });
+    assert!(pg.sql("DO $$ BEGIN IF (SELECT count(*) FROM ds_private.scan_v1)<>3 THEN RAISE EXCEPTION 'count'; END IF; END $$"));
     // Even a structurally valid bytea returned by the server must pass the
     // same typed boundary before it can reach stdout.
     assert!(pg.sql(
@@ -112,6 +128,47 @@ fn isolated_broker_rejects_noncanonical_data_and_conflicts() {
     refused("put-scan", "10", &serde_json::to_vec(&invalid).unwrap());
     refused("put-scan", "1", &body);
     refused("get-scan", "1", b"");
+    for (grant, revoke) in [
+        (
+            "GRANT UPDATE(projection) ON ds_private.scan_v1 TO ds_coverage",
+            "REVOKE UPDATE(projection) ON ds_private.scan_v1 FROM ds_coverage",
+        ),
+        (
+            "GRANT REFERENCES(run_id) ON ds_private.scan_v1 TO PUBLIC",
+            "REVOKE REFERENCES(run_id) ON ds_private.scan_v1 FROM PUBLIC",
+        ),
+        (
+            "GRANT SELECT ON ds_private.scan_v1 TO ds_coverage WITH GRANT OPTION",
+            "REVOKE GRANT OPTION FOR SELECT ON ds_private.scan_v1 FROM ds_coverage",
+        ),
+        (
+            "GRANT MAINTAIN ON ds_private.scan_v1 TO ds_coverage",
+            "REVOKE MAINTAIN ON ds_private.scan_v1 FROM ds_coverage",
+        ),
+        (
+            "GRANT TEMPORARY ON DATABASE postgres TO ds_coverage",
+            "REVOKE TEMPORARY ON DATABASE postgres FROM ds_coverage",
+        ),
+        (
+            "GRANT USAGE ON SCHEMA ds_private TO ds_coverage WITH GRANT OPTION",
+            "REVOKE GRANT OPTION FOR USAGE ON SCHEMA ds_private FROM ds_coverage",
+        ),
+        (
+            "ALTER TABLE ds_private.scan_v1 ADD COLUMN extra int",
+            "ALTER TABLE ds_private.scan_v1 DROP COLUMN extra",
+        ),
+        (
+            "ALTER TABLE ds_private.scan_v1 ENABLE ROW LEVEL SECURITY",
+            "ALTER TABLE ds_private.scan_v1 DISABLE ROW LEVEL SECURITY",
+        ),
+    ] {
+        assert!(pg.sql(grant));
+        refused("get-scan", "10", b"");
+        refused("put-scan", "12", &body);
+        assert!(pg.sql(revoke));
+        assert!(invoke("get-scan", "10", b"").status.success());
+        refused("get", "12", b"");
+    }
     assert!(pg.sql("GRANT DELETE ON ds_private.scan_v1 TO ds_coverage"));
     refused("get-scan", "10", b"");
     assert!(pg.sql("REVOKE DELETE ON ds_private.scan_v1 FROM ds_coverage"));

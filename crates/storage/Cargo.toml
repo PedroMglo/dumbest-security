@@ -36,3 +36,7 @@ harness = false
 [[test]]
 name = "migration"
 harness = false
+
+[[test]]
+name = "projection_contract"
+harness = false

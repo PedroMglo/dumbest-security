@@ -38,3 +38,11 @@ Check both exit statuses when piping. A partial scan may still have been stored.
 ## Reading a projection
 
 The standalone `from-snapshot` command requires an anonymous stdin pipe. Before reading any projection bytes it installs the worker resource limits and a second Seccomp filter. Reads are limited to stdin, writes to stdout and stderr. The allocator can request private non-executable anonymous mappings. The filter denies file opens, new descriptors, file-backed mappings, network and process creation. This policy is separate from the stricter in-memory parser filter. A stalled producer can cause the reader to time out. Treat missing output or a failed process as an incomplete query. The policy cannot prevent a trusted launcher from forwarding output.
+
+## Privilege checks and shared contract
+
+For PostgreSQL 17 the worker checks the requested database, session role and search path. It refuses database CREATE or TEMPORARY, schema creation or delegated usage, write privileges beyond INSERT, column-level UPDATE or REFERENCES, delegated read or insert rights and MAINTAIN on the selected tables. The disposable test cluster removes PUBLIC's default temporary-table privilege on its dedicated database. The application never changes grants. A normal installation with default privileges may refuse the connection.
+
+The worker expects two-column, persistent ordinary tables with the documented names and types. Views, partitions, inheritance, row-level security, rules and user triggers are outside this contract. The checks are a point-in-time preflight. They cannot establish server provenance, detect every unrelated grant or prevent concurrent administration. Use a trusted dedicated database.
+
+The [shared Rust cases](../crates/storage/tests/common/projection.rs) run twice per record through the SQLCipher reader and the PostgreSQL executable. They compare coverage, allowed projections, full reconstructed graphs and missing-coverage flags on empty, partial and multi-page synthetic sets. The SQLite test reopens the encrypted database. The broker test checks row counts and refusal of extra grants and schema changes. The shared contract covers filename metadata only.

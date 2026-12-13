@@ -99,6 +99,8 @@ impl Cluster {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
         );
+        // Only this disposable, dedicated synthetic database is affected.
+        assert!(self.sql("REVOKE TEMPORARY ON DATABASE postgres FROM PUBLIC"));
         assert!(self.sql("CREATE ROLE ds_coverage LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"));
         let data = self.root.join("data");
         let mut ident = fs::OpenOptions::new()

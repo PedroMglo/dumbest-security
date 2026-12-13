@@ -13,23 +13,40 @@ use tokio_postgres::{config::SslMode, Client, Config, NoTls};
 
 const PREFLIGHT: &str = "
     SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses')=''
-      AND current_user='ds_coverage'
+      AND current_user='ds_coverage' AND current_user=session_user
+      AND current_database()::text=$1 AND current_setting('search_path')='pg_catalog'
       AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)
       AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid)
-      AND NOT has_schema_privilege('ds_private', 'CREATE')
-      AND NOT has_table_privilege('ds_private.coverage_v1',
-                                 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-      AND has_table_privilege('ds_private.coverage_v1','INSERT')
-      AND has_table_privilege('ds_private.coverage_v1','SELECT')
+      AND NOT has_database_privilege(current_database(),'CREATE,TEMPORARY')
+      AND has_schema_privilege('ds_private','USAGE')
+      AND NOT has_schema_privilege('ds_private','CREATE,USAGE WITH GRANT OPTION')
     FROM pg_roles WHERE rolname=current_user";
+
+// Qualified object names are fixed by the broker. Privileges on columns
+// and delegation rights require their own checks. A view or trigger is
+// outside the typed persistence contract, even with matching grants.
+const TABLE_PERMISSIONS: &str = "
+    SELECT c.relkind='r' AND c.relpersistence='p'
+      AND NOT (c.relrowsecurity OR c.relforcerowsecurity OR c.relispartition OR c.relhasrules)
+      AND NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid=c.oid AND NOT t.tgisinternal)
+      AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhparent=c.oid OR i.inhrelid=c.oid)
+      AND has_table_privilege(c.oid,'SELECT')
+      AND has_table_privilege(c.oid,'INSERT')
+      AND NOT has_table_privilege(c.oid,
+          'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')
+      AND NOT has_any_column_privilege(c.oid,
+          'UPDATE,REFERENCES,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')
+      AND (SELECT count(*) FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped)=2
+      AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attname='run_id'
+          AND a.atttypid='int8'::regtype AND a.attnotnull AND NOT a.attisdropped)
+      AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attname::text=$2
+          AND a.atttypid='bytea'::regtype AND a.attnotnull AND NOT a.attisdropped)
+    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='ds_private' AND c.relname::text=$1";
 const INSERT: &str = "INSERT INTO ds_private.coverage_v1(run_id,summary)
     VALUES ($1,$2) ON CONFLICT DO NOTHING";
 const READ: &str = "SELECT summary FROM ds_private.coverage_v1 WHERE run_id=$1";
 
-const SCAN_PERMISSIONS: &str = "SELECT
-    NOT has_table_privilege('ds_private.scan_v1','UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-    AND has_table_privilege('ds_private.scan_v1','INSERT')
-    AND has_table_privilege('ds_private.scan_v1','SELECT')";
 const INSERT_SCAN: &str = "INSERT INTO ds_private.scan_v1(run_id,projection)
     VALUES ($1,$2) ON CONFLICT DO NOTHING";
 const READ_SCAN: &str = "SELECT s.projection,c.summary FROM ds_private.scan_v1 s
@@ -95,19 +112,21 @@ impl Broker {
             tokio::spawn(async move {
                 let _ = connection.await;
             });
-            let row = client.query_one(PREFLIGHT, &[]).await.ok()?;
+            let row = client.query_one(PREFLIGHT, &[&database]).await.ok()?;
             if !row.try_get::<_, bool>(0).ok()? {
                 return None;
             }
-            if scan
-                && !client
-                    .query_one(SCAN_PERMISSIONS, &[])
+            for (table, payload) in [("coverage_v1", "summary"), ("scan_v1", "projection")] {
+                if !scan && table == "scan_v1" {
+                    continue;
+                }
+                let row = client
+                    .query_one(TABLE_PERMISSIONS, &[&table, &payload])
                     .await
-                    .ok()?
-                    .try_get::<_, bool>(0)
-                    .ok()?
-            {
-                return None;
+                    .ok()?;
+                if !row.try_get::<_, bool>(0).ok()? {
+                    return None;
+                }
             }
             Some(client)
         })?;
