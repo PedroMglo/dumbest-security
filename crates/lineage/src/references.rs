@@ -47,6 +47,8 @@ pub enum ResolveError {
     InvalidConsumer,
     InvalidEvidence,
     DuplicateRequest,
+    IncompleteResolution,
+    InvalidProjection,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -207,6 +209,51 @@ pub fn resolve<'a>(
     Ok(results)
 }
 
+/// Pure preview of an explicitly selected batch of requests. Rerun the
+/// resolver rather than accepting caller-forged endpoint or confidence
+/// fields. Refuse the entire batch if any evidence is incomplete.
+pub fn preview<'a>(
+    graph: &ValidatedGraph,
+    bindings: &[Binding<'a>],
+    selected: &[Request<'a>],
+    observed_at: &str,
+) -> Result<ValidatedGraph, ResolveError> {
+    use ds_domain::graph::{timestamp, validate, Relationship};
+    if selected.is_empty() || timestamp(observed_at).is_err() {
+        return Err(ResolveError::InvalidProjection);
+    }
+    let mut next = graph.graph().clone();
+    let mut evidence_count = 0usize;
+    for item in resolve(graph, bindings, selected)? {
+        let Resolution::Resolved {
+            consumer_id,
+            target_id,
+            observation_ids,
+            evidence_truncated: false,
+            ..
+        } = item.resolution
+        else {
+            return Err(ResolveError::IncompleteResolution);
+        };
+        evidence_count += observation_ids.len();
+        if evidence_count > MAX_INPUTS {
+            return Err(ResolveError::Limit);
+        }
+        next.relationships.push(Relationship {
+            id: format!("ref.{}", item.request_id),
+            from_id: consumer_id,
+            to_id: target_id,
+            relation: Relation::References,
+            confidence: Confidence::Inferred,
+            observation_ids,
+            observed_at: observed_at.to_owned(),
+            valid_from: None,
+            valid_to: None,
+        });
+    }
+    validate(next, graph.domain(), graph.mode()).map_err(|_| ResolveError::InvalidProjection)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,6 +342,48 @@ mod tests {
                 ..
             }
         ));
+    }
+    #[test]
+    fn preview_revalidates_time_scope_confidence_and_edge_identity() {
+        let g = graph();
+        let scoped = "source.local";
+        let bindings = [binding(scoped, true)];
+        let req = [request(scoped)];
+        let at = "2026-01-02T00:00:00Z";
+        let next = preview(&g, &bindings, &req, at).unwrap();
+        let reach = |g: &ValidatedGraph| {
+            crate::impact(g, "v.a1", Default::default())
+                .unwrap()
+                .reached
+                .into_iter()
+                .find(|r| r.id == "workload.demo")
+        };
+        assert!(reach(&g).is_none());
+        assert!(!reach(&next).unwrap().confirmed_path_found);
+        assert_eq!(
+            preview(&next, &bindings, &req, at).err(),
+            Some(ResolveError::InvalidProjection)
+        );
+        assert_eq!(
+            preview(&g, &bindings, &req, "2025-01-01T00:00:00Z").err(),
+            Some(ResolveError::InvalidProjection)
+        );
+        assert_eq!(
+            preview(
+                &g,
+                &[binding(scoped, true), binding(scoped, false)],
+                &req,
+                at
+            )
+            .err(),
+            Some(ResolveError::IncompleteResolution)
+        );
+        let mut missing = request("source.vault");
+        missing.id = "request.2";
+        assert_eq!(
+            preview(&g, &bindings, &[request(scoped), missing], at).err(),
+            Some(ResolveError::IncompleteResolution)
+        );
     }
     #[test]
     fn mismatched_evidence_is_rejected() {

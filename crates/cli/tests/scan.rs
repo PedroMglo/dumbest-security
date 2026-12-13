@@ -622,6 +622,15 @@ fn doctor_never_enables_content_on_success_or_refusal() {
 
 #[test]
 fn cli_search_scopes_evidence_and_plans_stay_read_only() {
+    let membership = query(&["demo", "identity", "occ.copy"]);
+    assert_eq!(membership["result"]["asset"], "asset.a");
+    assert_eq!(
+        membership["result"]["same_version"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     let out = query(&["demo", "find", "asset."]);
     assert!(out["result"]["page"]["items"]
         .as_array()

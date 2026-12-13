@@ -82,6 +82,9 @@ impl<'a> Session<'a> {
     pub fn review(&self, at: &str) -> Option<Response<ds_governance::Review>> {
         Some(self.response(ds_governance::evaluate(self.graph, at, Default::default()).ok()?))
     }
+    pub fn identity(&self, id: &str) -> Option<Response<ds_lineage::identity::Membership<'a>>> {
+        Some(self.response(ds_lineage::identity::inspect(self.graph, id)?))
+    }
     pub fn coverage(&self) -> Response<&'a [ScanRun]> {
         self.response(&self.graph.graph().scan_runs)
     }

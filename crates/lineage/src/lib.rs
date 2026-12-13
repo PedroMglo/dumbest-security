@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Evidence-aware local lineage and conservative impact traversal.
 pub mod catalog;
+pub mod identity;
 pub mod plan;
 pub mod references;
 

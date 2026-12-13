@@ -12,6 +12,7 @@ target/debug/dumbest-security --help
 target/debug/dumbest-security profiles
 target/debug/dumbest-security demo catalog
 target/debug/dumbest-security demo find asset.
+target/debug/dumbest-security demo identity occ.copy
 target/debug/dumbest-security demo plan asset.a rotate
 target/debug/dumbest-security demo impact asset.a
 target/debug/dumbest-security demo lineage v.a2 --as-of 2026-01-01T12:00:00Z

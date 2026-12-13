@@ -189,6 +189,7 @@ pub fn query(
             };
             json!(view.lineage(arg?, Direction::Both, at.as_deref(), Default::default())?)
         }
+        "identity" => json!(view.identity(arg?)?),
         "impact" => json!(view.impact(arg?, Default::default())?),
         "review" => json!(view.review(arg?)?),
         "plan" => {
