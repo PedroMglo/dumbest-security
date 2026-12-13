@@ -61,8 +61,14 @@ pub enum SkipReason {
     DeniedPath,
     #[serde(rename = "nonlocal_or_unknown_mount")]
     NonlocalMount,
-    Symlink, SpecialFile, DeviceBoundary,
-    InaccessibleOrChanged, DepthLimit, NonrecursiveDirectory, BudgetExhausted, Cancelled,
+    Symlink,
+    SpecialFile,
+    DeviceBoundary,
+    InaccessibleOrChanged,
+    DepthLimit,
+    NonrecursiveDirectory,
+    BudgetExhausted,
+    Cancelled,
 }
 impl SkipReason {
     pub fn as_str(self) -> &'static str {
@@ -99,7 +105,9 @@ impl SkipReason {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Evidence { FilenameOnly }
+pub enum Evidence {
+    FilenameOnly,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -138,10 +146,16 @@ pub struct ScanReport {
 }
 impl Default for ScanReport {
     fn default() -> Self {
-        Self { schema_version: 2, profile_registry_version: 1, visited: 0,
-               regular_file_visits: 0, unmatched_regular_file_visits: 0,
-               complete_within_requested_scope: true,
-               skipped: BTreeMap::new(), candidates: Vec::new() }
+        Self {
+            schema_version: 2,
+            profile_registry_version: 1,
+            visited: 0,
+            regular_file_visits: 0,
+            unmatched_regular_file_visits: 0,
+            complete_within_requested_scope: true,
+            skipped: BTreeMap::new(),
+            candidates: Vec::new(),
+        }
     }
 }
 impl ScanReport {
@@ -150,7 +164,7 @@ impl ScanReport {
         self.complete_within_requested_scope = false;
     }
     pub fn normalize(&mut self) {
-        self.candidates.sort_by(|a,b| a.path_hex.cmp(&b.path_hex));
+        self.candidates.sort_by(|a, b| a.path_hex.cmp(&b.path_hex));
     }
     pub fn structurally_valid(&self) -> bool {
         self.schema_version == 2
@@ -158,16 +172,28 @@ impl ScanReport {
             && self.visited <= 1_000_000
             && self.regular_file_visits <= self.visited
             && self.unmatched_regular_file_visits <= self.regular_file_visits
-            && self.candidates.len() as u64 <= self.regular_file_visits - self.unmatched_regular_file_visits
+            && self.candidates.len() as u64
+                <= self.regular_file_visits - self.unmatched_regular_file_visits
             && self.complete_within_requested_scope == self.skipped.is_empty()
             && self.skipped.values().all(|n| *n > 0 && *n <= 1_000_000)
-            && self.candidates.windows(2).all(|pair| pair[0].path_hex < pair[1].path_hex)
+            && self
+                .candidates
+                .windows(2)
+                .all(|pair| pair[0].path_hex < pair[1].path_hex)
             && self.candidates.iter().all(|c| {
-                c.path_hex.starts_with("2f") && c.path_hex.len() <= 32768
+                c.path_hex.starts_with("2f")
+                    && c.path_hex.len() <= 32768
                     && c.path_hex.len() % 2 == 0
-                    && c.path_hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                    && !c.profile_id.is_empty() && c.profile_id.len() <= 64
-                    && c.profile_id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b,b'.'|b'_'|b'-'))
+                    && c.path_hex
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    && !c.profile_id.is_empty()
+                    && c.profile_id.len() <= 64
+                    && c.profile_id.bytes().all(|b| {
+                        b.is_ascii_lowercase()
+                            || b.is_ascii_digit()
+                            || matches!(b, b'.' | b'_' | b'-')
+                    })
                     && c.size_bytes <= i64::MAX as u64
             })
     }
@@ -177,12 +203,19 @@ impl ScanReport {
 pub struct RunId(String);
 impl RunId {
     pub fn parse(s: &str) -> Option<Self> {
-        if !s.is_empty() && s.len() <= 64
-            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        if !s.is_empty()
+            && s.len() <= 64
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
             Some(Self(s.to_owned()))
-        } else { None }
+        } else {
+            None
+        }
     }
-    pub fn as_str(&self) -> &str { &self.0 }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 #[cfg(test)]
@@ -194,8 +227,10 @@ mod tests {
     }
     #[test]
     fn rejects_inconsistent_coverage() {
-        let mut r = ScanReport::default();
-        r.complete_within_requested_scope = false;
+        let mut r = ScanReport {
+            complete_within_requested_scope: false,
+            ..Default::default()
+        };
         assert!(!r.structurally_valid());
         r.skip(SkipReason::Cancelled);
         assert!(r.structurally_valid());

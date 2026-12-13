@@ -2,132 +2,185 @@
 //! No filesystem-backed catalog, secret values or networking are enabled.
 //! Normalized graph storage and SQL-side traversal remain later work.
 use crate::StorageError;
-use ds_domain::{RunId,graph::{self,Graph,ValidatedGraph,ValidationMode,MAX_GRAPH_BYTES}};
-use rusqlite::{Connection,OptionalExtension,params};
+use ds_domain::{
+    graph::{self, Graph, ValidatedGraph, ValidationMode, MAX_GRAPH_BYTES},
+    RunId,
+};
+use rusqlite::{params, Connection, OptionalExtension};
 
-const MIGRATION:&str=include_str!("../../../migrations/sqlite/0002_graph_snapshots.sql");
+const MIGRATION: &str = include_str!("../../../migrations/sqlite/0002_graph_snapshots.sql");
 
 pub trait GraphStoragePort {
     /// Immutable snapshot; retries of the same canonical graph are idempotent.
-    fn ingest_graph(&mut self, snapshot:&RunId, graph:&ValidatedGraph)->Result<(),StorageError>;
+    fn ingest_graph(
+        &mut self,
+        snapshot: &RunId,
+        graph: &ValidatedGraph,
+    ) -> Result<(), StorageError>;
     /// Load from the catalog's fixed security domain and validation mode only.
-    fn load_graph(&self,snapshot:&RunId)->Result<Option<ValidatedGraph>,StorageError>;
+    fn load_graph(&self, snapshot: &RunId) -> Result<Option<ValidatedGraph>, StorageError>;
 }
 
 /// Each instance is bound to exactly one security domain and one evidence
 /// mode. Do not mix real catalog data with synthetic fixtures.
 pub struct SqliteGraphCatalog {
-    connection:Connection,
-    domain:String,
-    mode:ValidationMode,
+    connection: Connection,
+    domain: String,
+    mode: ValidationMode,
 }
 
 impl SqliteGraphCatalog {
-    pub fn in_memory(domain:&str,mode:ValidationMode)->Result<Self,StorageError> {
+    pub fn in_memory(domain: &str, mode: ValidationMode) -> Result<Self, StorageError> {
         // Reuse the same domain-ID validator as graph ingestion.
-        graph::validate(Graph{schema_version:1,nodes:vec![],scan_runs:vec![],
-            observations:vec![],relationships:vec![]},domain,mode)
-            .map_err(|_|StorageError::InvalidRecord)?;
-        let connection=Connection::open_in_memory().map_err(|_|StorageError::Unavailable)?;
-        connection.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;")
-            .map_err(|_|StorageError::Unavailable)?;
-        connection.execute_batch(MIGRATION).map_err(|_|StorageError::Unavailable)?;
-        Ok(Self{connection,domain:domain.to_owned(),mode})
+        graph::validate(
+            Graph {
+                schema_version: 1,
+                nodes: vec![],
+                scan_runs: vec![],
+                observations: vec![],
+                relationships: vec![],
+            },
+            domain,
+            mode,
+        )
+        .map_err(|_| StorageError::InvalidRecord)?;
+        let connection = Connection::open_in_memory().map_err(|_| StorageError::Unavailable)?;
+        connection
+            .execute_batch(
+                "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;",
+            )
+            .map_err(|_| StorageError::Unavailable)?;
+        connection
+            .execute_batch(MIGRATION)
+            .map_err(|_| StorageError::Unavailable)?;
+        Ok(Self {
+            connection,
+            domain: domain.to_owned(),
+            mode,
+        })
     }
 }
 
-fn mode_name(mode:ValidationMode)->&'static str {
+fn mode_name(mode: ValidationMode) -> &'static str {
     match mode {
-        ValidationMode::Catalog=>"catalog",
-        ValidationMode::Synthetic=>"synthetic",
+        ValidationMode::Catalog => "catalog",
+        ValidationMode::Synthetic => "synthetic",
     }
 }
 
 impl GraphStoragePort for SqliteGraphCatalog {
-    fn ingest_graph(&mut self,snapshot:&RunId,graph:&ValidatedGraph)->Result<(),StorageError> {
-        if graph.domain()!=self.domain || graph.mode()!=self.mode {
+    fn ingest_graph(
+        &mut self,
+        snapshot: &RunId,
+        graph: &ValidatedGraph,
+    ) -> Result<(), StorageError> {
+        if graph.domain() != self.domain || graph.mode() != self.mode {
             return Err(StorageError::InvalidRecord);
         }
-        let bytes=serde_json::to_vec(graph.graph()).map_err(|_|StorageError::InvalidRecord)?;
-        if bytes.len()>MAX_GRAPH_BYTES { return Err(StorageError::InvalidRecord); }
+        let bytes = serde_json::to_vec(graph.graph()).map_err(|_| StorageError::InvalidRecord)?;
+        if bytes.len() > MAX_GRAPH_BYTES {
+            return Err(StorageError::InvalidRecord);
+        }
         // Revalidate the serialized transport before storing it; no opaque
         // arbitrary JSON or source excerpts cross this port.
-        graph::decode(&bytes,&self.domain,self.mode).map_err(|_|StorageError::InvalidRecord)?;
-        let mode=mode_name(self.mode);
-        let tx=self.connection.transaction().map_err(|_|StorageError::Unavailable)?;
+        graph::decode(&bytes, &self.domain, self.mode).map_err(|_| StorageError::InvalidRecord)?;
+        let mode = mode_name(self.mode);
+        let tx = self
+            .connection
+            .transaction()
+            .map_err(|_| StorageError::Unavailable)?;
         let old:Option<Vec<u8>>=tx.query_row(
             "SELECT graph_blob FROM graph_snapshots WHERE snapshot_id=?1 AND domain_id=?2 AND evidence_mode=?3",
             params![snapshot.as_str(),&self.domain,mode],|r|r.get(0)
         ).optional().map_err(|_|StorageError::Corrupt)?;
-        if let Some(old)=old {
-            return if old==bytes { Ok(()) } else { Err(StorageError::Conflict) };
+        if let Some(old) = old {
+            return if old == bytes {
+                Ok(())
+            } else {
+                Err(StorageError::Conflict)
+            };
         }
         tx.execute(
             "INSERT INTO graph_snapshots(snapshot_id,domain_id,evidence_mode,schema_version,graph_blob)
              VALUES(?1,?2,?3,1,?4)",
             params![snapshot.as_str(),&self.domain,mode,bytes]
         ).map_err(|_|StorageError::Unavailable)?;
-        tx.commit().map_err(|_|StorageError::Unavailable)
+        tx.commit().map_err(|_| StorageError::Unavailable)
     }
 
-    fn load_graph(&self,snapshot:&RunId)->Result<Option<ValidatedGraph>,StorageError> {
-        let bytes:Option<Vec<u8>>=self.connection.query_row(
-            "SELECT graph_blob FROM graph_snapshots
+    fn load_graph(&self, snapshot: &RunId) -> Result<Option<ValidatedGraph>, StorageError> {
+        let bytes: Option<Vec<u8>> = self
+            .connection
+            .query_row(
+                "SELECT graph_blob FROM graph_snapshots
              WHERE snapshot_id=?1 AND domain_id=?2 AND evidence_mode=?3 AND schema_version=1",
-            params![snapshot.as_str(),&self.domain,mode_name(self.mode)],|r|r.get(0)
-        ).optional().map_err(|_|StorageError::Corrupt)?;
-        bytes.map(|b|graph::decode(&b,&self.domain,self.mode).map_err(|_|StorageError::Corrupt)).transpose()
+                params![snapshot.as_str(), &self.domain, mode_name(self.mode)],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| StorageError::Corrupt)?;
+        bytes
+            .map(|b| graph::decode(&b, &self.domain, self.mode).map_err(|_| StorageError::Corrupt))
+            .transpose()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ds_domain::graph::{decode,validate};
-    const FIXTURE:&[u8]=include_bytes!("../../../fixtures/graph-v1.json");
+    use ds_domain::graph::{decode, validate};
+    const FIXTURE: &[u8] = include_bytes!("../../../fixtures/graph-v1.json");
 
-    fn fixture()->ValidatedGraph {
-        decode(FIXTURE,"domain.synthetic",ValidationMode::Synthetic).unwrap()
+    fn fixture() -> ValidatedGraph {
+        decode(FIXTURE, "domain.synthetic", ValidationMode::Synthetic).unwrap()
     }
 
     #[test]
     fn canonical_snapshot_retry_and_conflict() {
-        let g=fixture();
-        let id=RunId::parse("snapshot-1").unwrap();
-        let mut db=SqliteGraphCatalog::in_memory("domain.synthetic",ValidationMode::Synthetic).unwrap();
-        db.ingest_graph(&id,&g).unwrap();
-        let mut reordered=g.graph().clone();
+        let g = fixture();
+        let id = RunId::parse("snapshot-1").unwrap();
+        let mut db =
+            SqliteGraphCatalog::in_memory("domain.synthetic", ValidationMode::Synthetic).unwrap();
+        db.ingest_graph(&id, &g).unwrap();
+        let mut reordered = g.graph().clone();
         reordered.nodes.reverse();
         reordered.observations.reverse();
-        let reordered=validate(reordered,g.domain(),g.mode()).unwrap();
-        db.ingest_graph(&id,&reordered).unwrap();
-        assert_eq!(db.load_graph(&id).unwrap().unwrap().graph(),g.graph());
-        let mut changed=g.graph().clone();
+        let reordered = validate(reordered, g.domain(), g.mode()).unwrap();
+        db.ingest_graph(&id, &reordered).unwrap();
+        assert_eq!(db.load_graph(&id).unwrap().unwrap().graph(), g.graph());
+        let mut changed = g.graph().clone();
         changed.relationships.pop();
-        let changed=validate(changed,g.domain(),g.mode()).unwrap();
-        assert_eq!(db.ingest_graph(&id,&changed),Err(StorageError::Conflict));
-        assert_eq!(db.load_graph(&id).unwrap().unwrap().graph(),g.graph());
+        let changed = validate(changed, g.domain(), g.mode()).unwrap();
+        assert_eq!(db.ingest_graph(&id, &changed), Err(StorageError::Conflict));
+        assert_eq!(db.load_graph(&id).unwrap().unwrap().graph(), g.graph());
     }
 
     #[test]
     fn rejects_other_domains_and_evidence_modes() {
-        let g=fixture();
-        let id=RunId::parse("snapshot-2").unwrap();
-        for (domain,mode) in [("domain.other",ValidationMode::Synthetic),
-                             ("domain.synthetic",ValidationMode::Catalog)] {
-            let mut db=SqliteGraphCatalog::in_memory(domain,mode).unwrap();
-            assert_eq!(db.ingest_graph(&id,&g),Err(StorageError::InvalidRecord));
+        let g = fixture();
+        let id = RunId::parse("snapshot-2").unwrap();
+        for (domain, mode) in [
+            ("domain.other", ValidationMode::Synthetic),
+            ("domain.synthetic", ValidationMode::Catalog),
+        ] {
+            let mut db = SqliteGraphCatalog::in_memory(domain, mode).unwrap();
+            assert_eq!(db.ingest_graph(&id, &g), Err(StorageError::InvalidRecord));
             assert!(db.load_graph(&id).unwrap().is_none());
         }
     }
 
     #[test]
     fn revalidation_rejects_corrupted_snapshot() {
-        let mut db=SqliteGraphCatalog::in_memory("domain.synthetic",ValidationMode::Synthetic).unwrap();
-        let id=RunId::parse("snapshot-3").unwrap();
-        db.ingest_graph(&id,&fixture()).unwrap();
-        db.connection.execute("UPDATE graph_snapshots SET graph_blob=?1 WHERE snapshot_id=?2",
-            params![b"{}".as_slice(),id.as_str()]).unwrap();
-        assert_eq!(db.load_graph(&id).err(),Some(StorageError::Corrupt));
+        let mut db =
+            SqliteGraphCatalog::in_memory("domain.synthetic", ValidationMode::Synthetic).unwrap();
+        let id = RunId::parse("snapshot-3").unwrap();
+        db.ingest_graph(&id, &fixture()).unwrap();
+        db.connection
+            .execute(
+                "UPDATE graph_snapshots SET graph_blob=?1 WHERE snapshot_id=?2",
+                params![b"{}".as_slice(), id.as_str()],
+            )
+            .unwrap();
+        assert_eq!(db.load_graph(&id).err(), Some(StorageError::Corrupt));
     }
 }

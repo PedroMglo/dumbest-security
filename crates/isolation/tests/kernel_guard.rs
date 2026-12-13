@@ -8,15 +8,24 @@ fn probe() {
             unsafe { libc::close(fd) };
             panic!("socket creation unexpectedly allowed");
         }
-        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::EPERM));
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::EPERM)
+        );
     }
     let mut pair = [-1; 2];
     let rc = unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, pair.as_mut_ptr()) };
     if rc == 0 {
-        unsafe { libc::close(pair[0]); libc::close(pair[1]); }
+        unsafe {
+            libc::close(pair[0]);
+            libc::close(pair[1]);
+        }
         panic!("socketpair unexpectedly allowed");
     }
-    assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::EPERM));
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::EPERM)
+    );
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -28,7 +37,10 @@ fn main() {
     }
     {
         let _sock = std::os::unix::net::UnixDatagram::unbound().expect("synthetic local socket");
-        assert!(OfflineGuard::enter().is_err(), "guard accepted inherited socket");
+        assert!(
+            OfflineGuard::enter().is_err(),
+            "guard accepted inherited socket"
+        );
     }
     let _guard = OfflineGuard::enter().expect("mandatory isolation must be available");
     probe();
@@ -43,12 +55,17 @@ fn main() {
     let pid = unsafe { libc::fork() };
     assert!(pid >= 0);
     if pid == 0 {
-        unsafe { libc::execv(exe.as_ptr(), argv.as_ptr()); libc::_exit(127); }
+        unsafe {
+            libc::execv(exe.as_ptr(), argv.as_ptr());
+            libc::_exit(127);
+        }
     }
     let mut status = 0;
     assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
-    assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
-            "child lost network guard or exec failed");
+    assert!(
+        libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+        "child lost network guard or exec failed"
+    );
 }
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
 fn main() {
