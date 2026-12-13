@@ -17,7 +17,7 @@ PROV mapping: asset/version/occurrence/resource -> prov:Entity; activity/scan ->
 
 ## Migration
 
-v1 is an unreleased draft. Breaking changes require a new schema version, explicit forward migration with synthetic fixtures and preservation of original evidence; never silently reinterpret past observations. Unknown versions fail closed. Additive fields need a schema revision and consumer capability negotiation. No storage migration yet; #7 owns persistence.
+v1 is an unreleased draft. Breaking changes require a new schema version, explicit forward migration with synthetic fixtures and preservation of original evidence; never silently reinterpret past observations. Unknown versions fail closed. Additive fields need a schema revision and consumer capability negotiation. The experimental SQLite catalog uses the graph-v1 snapshot schema. Future changes require explicit migration tests under #7.
 
 The golden fixture intentionally includes two independent credentials with reused value evidence, a copied occurrence, rotation, certificate chain and inferred consumer. It contains no actual credentials or cryptographic material.
 

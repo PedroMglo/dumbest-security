@@ -10,6 +10,7 @@ pub enum GuardError {
     UnsupportedPlatform,
     MountPolicy,
     StartupDescriptors,
+    StartupPrivileges,
     FilterUnavailable,
 }
 
@@ -176,7 +177,52 @@ mod linux {
         }
     }
 
+    fn unprivileged(status: &str) -> bool {
+        let field = |key: &str| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix(key))
+                .map(str::trim)
+        };
+        // Reject set-ID, saved privilege, filesystem-ID changes and root.
+        let ordinary_ids = |key: &str| {
+            let Some(values) = field(key) else {
+                return false;
+            };
+            let mut ids = values.split_ascii_whitespace().map(str::parse::<u32>);
+            let Some(Ok(id)) = ids.next() else {
+                return false;
+            };
+            id != 0 && (0..3).all(|_| ids.next() == Some(Ok(id))) && ids.next().is_none()
+        };
+        ordinary_ids("Uid:")
+            && ordinary_ids("Gid:")
+            && ["CapPrm:", "CapEff:", "CapAmb:"]
+                .iter()
+                .all(|key| field(key).is_some_and(|s| u64::from_str_radix(s, 16) == Ok(0)))
+    }
+
+    #[test]
+    fn fail_closed_on_privileged_or_incomplete_status() {
+        let ordinary =
+            "Uid: 1000 1000 1000 1000\nGid: 1000 1000 1000 1000\nCapPrm: 0\nCapEff: 0\nCapAmb: 0";
+        assert!(unprivileged(ordinary));
+        for other in [
+            ordinary.replace("1000", "0"),
+            ordinary.replacen("1000", "10", 1),
+            ordinary.replace("CapEff: 0", "CapEff: 2"),
+            ordinary.replace("CapAmb: 0", ""),
+        ] {
+            assert!(!unprivileged(&other));
+        }
+    }
+
     pub(super) fn check_startup(policy: &MountPolicy) -> Result<(), GuardError> {
+        let status =
+            fs::read_to_string("/proc/self/status").map_err(|_| GuardError::StartupPrivileges)?;
+        if !unprivileged(&status) {
+            return Err(GuardError::StartupPrivileges);
+        }
         let err = |_| GuardError::StartupDescriptors;
         let cwd = std::env::current_dir().map_err(err)?;
         if !policy.permits(&cwd) || fs::read_dir("/proc/self/task").map_err(err)?.count() != 1 {
@@ -340,6 +386,18 @@ mod linux {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn refuses_threaded_startup() {
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| barrier.wait());
+            let check = linux::check_startup(&MountPolicy::current().unwrap());
+            barrier.wait();
+            assert_eq!(check, Err(GuardError::StartupDescriptors));
+        });
+    }
+
     #[test]
     fn rejects_network_unknown_nested_and_escaped_mounts() {
         let p = MountPolicy::parse(

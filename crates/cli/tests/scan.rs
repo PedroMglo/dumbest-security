@@ -374,3 +374,39 @@ fn rejects_ambiguous_recovery_state_and_corrupt_database() {
     refused();
     assert_eq!(fs::read(db).unwrap(), b"synthetic corrupt");
 }
+
+#[test]
+fn summary_omits_locations_and_content() {
+    let f = Fixture::new();
+    let file = f.0.join("canary-name.env");
+    fs::write(&file, b"SYNTHETIC-CANARY").unwrap();
+    let out = run(&["--summary"], &[&file]);
+    assert!(out.status.success() && out.stderr.is_empty());
+    let text = String::from_utf8(out.stdout).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["unique_candidates"], 1);
+    assert_eq!(v["content_examined"], false);
+    for marker in [
+        "canary-name",
+        "SYNTHETIC-CANARY",
+        "path_hex",
+        &ds_domain::path_hex(b"canary-name.env"),
+    ] {
+        assert!(!text.contains(marker));
+    }
+}
+
+#[test]
+fn historical_lineage_uses_only_visible_assertions() {
+    let early = query(&["demo", "lineage", "v.a2", "--as-of", "2025-01-01T00:00:00Z"]);
+    assert_eq!(early["result"]["includes_unversioned_structure"], false);
+    assert!(early["result"]["links"].as_array().unwrap().is_empty());
+    let later = query(&["demo", "lineage", "v.a2", "--as-of", "2026-01-01T00:00:00Z"]);
+    assert!(!later["result"]["links"].as_array().unwrap().is_empty());
+    assert_eq!(
+        cli(&["demo", "lineage", "v.a2", "--as-of", "invalid"])
+            .status
+            .code(),
+        Some(1)
+    );
+}

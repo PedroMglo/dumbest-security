@@ -36,7 +36,7 @@ All regular files in authorized scope are considered for metadata classification
 4. Redacted observation with rule/version and evidence level; reference resolution and graph validation.
 5. Coverage report records unsupported formats, opaque files, parser limits and errors instead of claiming complete secret detection.
 
-All content-reading code and adapters must be Rust-first and meet ADR-006/007 isolation gates before enablement. No new dependencies, network paths or content reader introduced in this increment. Synthetic Rust tests cover the routing rules.
+All content-reading code and adapters must be Rust-first and meet ADR-006/007 isolation gates before enablement. Synthetic Rust tests cover the routing rules.
 
 ## Isolated format experiment
 

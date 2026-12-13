@@ -14,6 +14,24 @@ fn main() -> std::process::ExitCode {
     let Some(cmd) = args.next() else {
         return error("invalid_command");
     };
+    if cmd == "--help" && args.next().is_none() {
+        println!(
+            "Experimental offline metadata CLI. Synthetic inputs only.
+  profiles
+  scan [--plan | --summary] [--save ABS_DIR DOMAIN RUN] [--no-recursive]
+       [--max-entries N] [--max-depth N] [--max-seconds S] [--] TARGET...
+  catalog ABS_DIR DOMAIN RUN [AFTER_ID]
+  lineage ABS_DIR DOMAIN RUN NODE [--as-of RFC3339]
+  impact ABS_DIR DOMAIN RUN NODE
+  review ABS_DIR DOMAIN RUN RFC3339
+  demo catalog|lineage|impact|review [QUERY_ARGS...]
+
+Scan and plan include sensitive reversible paths. Use scan --summary to omit them.
+Use a dedicated local directory with mode 0700. Plans cannot save snapshots.
+Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
+        );
+        return std::process::ExitCode::SUCCESS;
+    }
     if cmd == "profiles" {
         if args.next().is_some() {
             return error("unexpected_profiles_argument");
@@ -46,6 +64,7 @@ fn main() -> std::process::ExitCode {
     if cmd != "scan" {
         return error("invalid_command");
     }
+    let mut summary = false;
     let mut save = None;
     let mut plan = false;
     let mut recursive = true;
@@ -65,6 +84,7 @@ fn main() -> std::process::ExitCode {
                     return error("invalid_catalog_request");
                 }
             }
+            Some("--summary") => summary = true,
             Some("--plan") => plan = true,
             Some("--no-recursive") => recursive = false,
             Some("--max-entries") => match args.next().and_then(|x| x.to_str()?.parse().ok()) {
@@ -90,7 +110,11 @@ fn main() -> std::process::ExitCode {
             _ => targets.push(PathBuf::from(arg)),
         }
     }
-    if (plan && save.is_some()) || targets.is_empty() || !limits.valid() || targets.len() > 1024 {
+    if (plan && (save.is_some() || summary))
+        || targets.is_empty()
+        || !limits.valid()
+        || targets.len() > 1024
+    {
         return error("invalid_scan_request");
     }
     let Ok(guard) = ds_isolation::OfflineGuard::enter() else {
@@ -135,9 +159,23 @@ fn main() -> std::process::ExitCode {
                     return error(message);
                 }
             }
-            match serde_json::to_string(&report) {
-                Ok(s) => println!("{s}"),
-                Err(_) => return error("serialization_failed"),
+            if summary {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "mode":"metadata_summary", "schema_version":1,
+                        "profile_registry_version":report.profile_registry_version,
+                        "visited":report.visited, "regular_file_visits":report.regular_file_visits,
+                        "unmatched_regular_file_visits":report.unmatched_regular_file_visits,
+                        "unique_candidates":report.candidates.len(),
+                        "skipped":report.skipped,"complete_within_requested_scope":report.complete_within_requested_scope,
+                        "content_examined":false
+                    })
+                );
+            } else if serde_json::to_writer(std::io::stdout().lock(), &report).is_err() {
+                return error("serialization_failed");
+            } else {
+                println!();
             }
             std::process::ExitCode::from(if report.complete_within_requested_scope {
                 0

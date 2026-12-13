@@ -66,6 +66,13 @@ pub fn query(
         (cmd.to_owned(), Selection::parse(&mut args)?.load(guard)?)
     };
     let arg = args.next().map(|x| x.into_string()).transpose().ok()?;
+    let as_of = match args.next() {
+        None => None,
+        Some(flag) if cmd == "lineage" && flag == "--as-of" => {
+            Some(args.next()?.into_string().ok()?)
+        }
+        _ => return None,
+    };
     if args.next().is_some() {
         return None;
     }
@@ -94,10 +101,14 @@ pub fn query(
             json!({"page":page,"observations":evidence,"runs":g.graph().scan_runs})
         }
         "lineage" => {
-            json!(
-                ds_lineage::neighborhood(&g, arg?, Direction::Both, None, Default::default())
-                    .ok()?
+            json!(ds_lineage::neighborhood(
+                &g,
+                arg?,
+                Direction::Both,
+                as_of.as_deref(),
+                Default::default()
             )
+            .ok()?)
         }
         "impact" => json!(ds_lineage::impact(&g, arg?, Default::default()).ok()?),
         "review" => json!(ds_governance::evaluate(&g, arg?, Default::default()).ok()?),

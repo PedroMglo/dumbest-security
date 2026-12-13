@@ -12,10 +12,10 @@ Personal and work domains require separately configured authorization, storage a
 
 | Threat | Control / gate | Residual risk |
 | --- | --- | --- |
-| Path traversal, symlinks, mount escapes, file races | Descriptor-relative metadata traversal; reject symlink components, special files, device changes; explicit target selection; bounded depth/entries/time; no file content read in reference slice | Same-device bind mounts and concurrent renames are not fully contained; use controlled roots; hostile trees need stronger OS isolation |
+| Path traversal, symlinks, mount escapes, file races | Explicit scopes, O_PATH handles, openat2 with no descendant mount crossings, statx mount IDs, bounded traversal | Live mount changes, moved directories and hostile trees require stronger confinement and local review |
 | Malformed input, archives, malicious plugins | Metadata-only today; later bounded parsers, sandbox, no execution, fuzzing, archive limits | Unimplemented adapters cannot be considered safe |
 | Accidental disclosure | Typed allowlisted output; no values, excerpts, raw scanner logs or provider errors; synthetic tests only | Paths and titles can contain sensitive data; local report is not safe to publish |
-| Catalog theft | Future encryption strategy, least-privilege storage, access control, backups, audit | No persistent catalog yet |
+| Catalog theft | Opt-in SQLite snapshots, dedicated private directory, owner and mode checks, single domain, no raw paths in snapshots | No application-level encryption or tamper authentication. Use an encrypted volume. Backup and crash recovery remain unvalidated |
 | Cross-domain correlation | Separate keys and domains; no exposed equality oracle | Correlation engine not implemented |
 | Compromised collectors/dependencies | Capability isolation, pinned dependencies, minimal permissions, signed releases | Supply chain controls require verification |
 | False lineage / stale inventory | Evidence and confidence, separate observation time, incomplete coverage, no automatic destructive actions | Unknown usage cannot be ruled out |
