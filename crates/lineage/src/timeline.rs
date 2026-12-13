@@ -208,6 +208,66 @@ mod tests {
     use super::*;
     use ds_domain::graph::{decode, validate, ValidationMode};
     #[test]
+    fn shorter_confirmed_path_changes_support_without_counting_a_cycle_as_new_impact() {
+        use ds_domain::graph::{Confidence, Relation};
+        let graph = decode(
+            include_bytes!("../../../fixtures/graph-v1.json"),
+            "domain.synthetic",
+            ValidationMode::Synthetic,
+        )
+        .unwrap();
+        let mut raw = graph.graph().clone();
+        let (start, end) = ("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z");
+        let mut edge = raw
+            .relationships
+            .iter()
+            .find(|r| r.id == "rel.4")
+            .unwrap()
+            .clone();
+        edge.id = "rel.shortcut".into();
+        edge.from_id = "workload.demo".into();
+        edge.to_id = "asset.a".into();
+        edge.relation = Relation::DependsOn;
+        edge.observation_ids = vec!["obs.5".into()];
+        edge.confidence = Confidence::Confirmed;
+        edge.observed_at = end.into();
+        raw.relationships.push(edge.clone());
+        edge.id = "rel.cycle".into();
+        std::mem::swap(&mut edge.from_id, &mut edge.to_id);
+        raw.relationships.push(edge);
+        let g = validate(raw, graph.domain(), graph.mode()).unwrap();
+        let d = impact_diff(&g, "asset.a", start, end, None, Limits::default()).unwrap();
+        assert!(d.traversal_complete && d.lost.is_empty() && d.gained.is_empty());
+        assert_eq!(d.changed, ["workload.demo"]);
+        assert!(d
+            .before
+            .reached
+            .iter()
+            .any(|r| r.id == "workload.demo" && r.min_hops == 2 && !r.confirmed_path_found));
+        assert!(d
+            .after
+            .reached
+            .iter()
+            .any(|r| r.id == "workload.demo" && r.min_hops == 1 && r.confirmed_path_found));
+        let earlier =
+            impact_diff(&g, "asset.a", start, end, Some(start), Limits::default()).unwrap();
+        assert_eq!(earlier.before, earlier.after);
+        let limited = impact_diff(
+            &g,
+            "asset.a",
+            start,
+            end,
+            None,
+            Limits {
+                steps: d.before.links.len(),
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        assert!(!limited.before.truncated && limited.after.truncated);
+        assert!(limited.changed.is_empty() && limited.gained.is_empty() && limited.lost.is_empty());
+    }
+    #[test]
     fn distinguishes_late_evidence_from_effective_time_and_exclusive_end() {
         let g = decode(
             include_bytes!("../../../fixtures/graph-v1.json"),

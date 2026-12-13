@@ -2,6 +2,21 @@
 use ds_sdk::{ImpactDiff, Limits, Session, Timeline};
 use egui::{Color32, Ui};
 
+fn path_label(query: &ds_sdk::QueryResult, id: &str) -> String {
+    match query.reached.iter().find(|n| n.id == id) {
+        Some(n) => format!(
+            "{} hops, {}",
+            n.min_hops,
+            if n.confirmed_path_found {
+                "confirmed or structural path"
+            } else {
+                "possible path"
+            }
+        ),
+        None => "no recorded path".into(),
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Comparison<'a> {
     fields: [String; 3],
@@ -101,12 +116,19 @@ impl<'a> Comparison<'a> {
                     ] {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(format!("{title} ({})", ids.len()));
-                            for item in ids {
+                        });
+                        for item in ids {
+                            ui.horizontal_wrapped(|ui| {
                                 if ui.button(item).clicked() {
                                     selected = Some(item.clone());
                                 }
-                            }
-                        });
+                                ui.small(format!(
+                                    "{} → {}",
+                                    path_label(&diff.before, item),
+                                    path_label(&diff.after, item)
+                                ));
+                            });
+                        }
                     }
                 }
                 ui.separator();
