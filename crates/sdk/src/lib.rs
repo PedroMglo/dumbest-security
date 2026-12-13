@@ -16,6 +16,7 @@ pub const CONTRACT_VERSION: u32 = 1;
 pub struct Session<'a> {
     _guard: &'a OfflineGuard,
     graph: &'a ValidatedGraph,
+    traversal: ds_lineage::Traversal<'a>,
 }
 #[derive(Serialize)]
 pub struct Catalog<'a> {
@@ -41,6 +42,7 @@ impl<'a> Session<'a> {
         (domain == graph.domain() && mode == graph.mode()).then_some(Self {
             _guard: guard,
             graph,
+            traversal: ds_lineage::Traversal::new(graph),
         })
     }
     fn response<T>(&self, result: T) -> Response<T> {
@@ -72,7 +74,7 @@ impl<'a> Session<'a> {
         at: Option<&str>,
         limits: Limits,
     ) -> Option<Response<QueryResult>> {
-        Some(self.response(ds_lineage::neighborhood(self.graph, id, direction, at, limits).ok()?))
+        Some(self.response(self.traversal.lineage(id, direction, at, limits).ok()?))
     }
     pub fn timeline(
         &self,
@@ -84,7 +86,7 @@ impl<'a> Session<'a> {
         Some(self.response(ds_lineage::timeline::compare(self.graph, id, start, end, known).ok()?))
     }
     pub fn impact(&self, id: &str, limits: Limits) -> Option<Response<QueryResult>> {
-        Some(self.response(ds_lineage::impact(self.graph, id, limits).ok()?))
+        Some(self.response(self.traversal.impact(id, limits).ok()?))
     }
     pub fn plan(&self, id: &str, change: Change, limits: Limits) -> Option<Response<Assessment>> {
         Some(self.response(ds_lineage::plan::assess(self.graph, id, change, limits)?))

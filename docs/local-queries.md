@@ -21,6 +21,10 @@ The plan walks dependencies in both directions. Each traversal has independent d
 
 The result reports assertions present at both instants, beginning, ending or transient between them. The first 100 are ordered by effective start and ID, with total and truncation. An assertion can be learned after the first instant even if it was effective earlier. Structural membership uses the supplied snapshot. This query cannot reconstruct missing scans or node lifetimes.
 
+## Repeated queries
+
+Each SDK session lazily prepares sorted adjacency for bidirectional lineage and impact separately. It holds these indexes until the session is dropped. It cannot change graphs or domains. Dated and single-direction lineage always rebuild the appropriate edges. No responses or root-specific approvals are cached. The memory tradeoff matters for large graphs. The [synthetic benchmark](validation.md) compares fresh and reused sessions with different query roots.
+
 ## Desktop component
 
 The ds-desktop crate renders a native egui catalog, kind and ID filters, a 24-item page, profile evidence, related nodes, impact and an optional RFC3339 lineage filter. The Review tab evaluates the [local policy](reference-governance.md) at a supplied RFC3339 time. Selecting a subject or related item opens lineage. Editing the time clears stale results. Each view holds one session. A traversal shows at most 64 other nodes and reports truncation. Changing the domain requires a new session and view. There is no HTML, webview, automatic URL handling, downloaded font, listener or window backend.

@@ -32,6 +32,47 @@ fn main() {
             (2000, 1500, 500)
         );
     }
+    // Each batch reverses a single rename. Never use kernel event names
+    // to choose an input. Bound the complete run even when events are lost.
+    use ds_discovery::watch::{follow, End};
+    use std::sync::atomic::Ordering;
+    let cancel = AtomicBool::new(false);
+    let mut dirty = Vec::new();
+    let mut changed = None::<Instant>;
+    let candidate = root.join("synthetic-0.env");
+    let other = root.join("synthetic-0.unknown");
+    let start = Instant::now();
+    let end = follow(&guard, &root, 10, &cancel, |update| {
+        if let Some(t) = changed {
+            dirty.push(t.elapsed().as_micros());
+        }
+        let present = update.pass % 2 == 1;
+        assert!(update.coverage.complete_within_requested_scope && !update.overflow_or_saturation);
+        assert_eq!(
+            update.coverage.unique_candidates,
+            if present { 500 } else { 499 }
+        );
+        if dirty.len() == 7 {
+            cancel.store(true, Ordering::Relaxed);
+            return Ok(());
+        }
+        changed = Some(Instant::now());
+        if present {
+            fs::rename(&candidate, &other)
+        } else {
+            fs::rename(&other, &candidate)
+        }
+    })
+    .unwrap();
+    let total = start.elapsed();
+    assert_eq!(end, End::Cancelled);
+    assert_eq!(dirty.len(), 7);
+    dirty.sort_unstable();
+    println!(
+        "watch_renames=7 interval_ms=100 median_notification_to_report_us={} total_ms={}",
+        dirty[3],
+        total.as_millis()
+    );
     fs::remove_dir_all(root).unwrap();
     times.sort_unstable();
     println!(

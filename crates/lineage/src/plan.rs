@@ -108,8 +108,8 @@ pub fn assess(
             add(&mut reverse, &e.to, from, e.link.clone(), e.confirmed);
         }
     }
-    let downstream = walk(graph, root, adj.clone(), limits, true).ok()?;
-    let upstream = walk(graph, root, reverse, limits, true).ok()?;
+    let downstream = walk(graph, root, &adj, limits, true).ok()?;
+    let upstream = walk(graph, root, &super::ordered(reverse), limits, true).ok()?;
     let downstream_cycle_found = cycle(&adj, &downstream);
     let mut review = Vec::new();
     if graph.has_incomplete_coverage() {

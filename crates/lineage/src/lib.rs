@@ -10,6 +10,7 @@ use chrono::{DateTime, FixedOffset};
 use ds_domain::graph::{timestamp, Confidence, GraphError, Node, Relation, ValidatedGraph};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -68,7 +69,7 @@ pub enum Link {
         relationship_id: String,
     },
 }
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Reached {
     pub id: String,
     pub min_hops: usize,
@@ -76,7 +77,7 @@ pub struct Reached {
     /// that a change causes downtime, or that other paths do not exist.
     pub confirmed_path_found: bool,
 }
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct QueryResult {
     pub root: String,
     pub reached: Vec<Reached>,
@@ -163,6 +164,15 @@ pub fn neighborhood(
         .map(timestamp)
         .transpose()
         .map_err(|_| QueryError::InvalidTime)?;
+    let adj = neighbors(graph, direction, t.as_ref())?;
+    walk(graph, root, &adj, limits, t.is_none())
+}
+
+fn neighbors(
+    graph: &ValidatedGraph,
+    direction: Direction,
+    t: Option<&DateTime<FixedOffset>>,
+) -> Result<Adjacency, QueryError> {
     let mut adj = Adjacency::new();
     let mut connect = |from: &str, to: &str, link: Link, confirmed: bool| {
         if matches!(direction, Direction::Outgoing | Direction::Both) {
@@ -191,7 +201,7 @@ pub fn neighborhood(
             &r.observed_at,
             r.valid_from.as_deref(),
             r.valid_to.as_deref(),
-            t.as_ref(),
+            t,
         )
         .map_err(|_| QueryError::InvalidTime)?
         {
@@ -203,7 +213,7 @@ pub fn neighborhood(
             );
         }
     }
-    walk(graph, root, adj, limits, t.is_none())
+    Ok(ordered(adj))
 }
 
 /// Read-only potential impact, not a remediation executor. The direction is
@@ -217,7 +227,7 @@ pub fn impact(
     root: &str,
     limits: Limits,
 ) -> Result<QueryResult, QueryError> {
-    walk(graph, root, dependencies(graph), limits, true)
+    walk(graph, root, &dependencies(graph), limits, true)
 }
 
 fn dependencies(graph: &ValidatedGraph) -> Adjacency {
@@ -248,13 +258,61 @@ fn dependencies(graph: &ValidatedGraph) -> Adjacency {
         };
         add(&mut adj, from, to, assertion_link(&r.id), confirmed);
     }
+    ordered(adj)
+}
+
+/// Retained adjacency is local to one immutable validated snapshot.
+/// Time-filtered queries never reuse unfiltered edges.
+pub struct Traversal<'a> {
+    graph: &'a ValidatedGraph,
+    both: OnceLock<Result<Adjacency, QueryError>>,
+    impact: OnceLock<Adjacency>,
+}
+
+impl<'a> Traversal<'a> {
+    pub fn new(graph: &'a ValidatedGraph) -> Self {
+        Self {
+            graph,
+            both: OnceLock::new(),
+            impact: OnceLock::new(),
+        }
+    }
+
+    pub fn lineage(
+        &self,
+        root: &str,
+        direction: Direction,
+        at: Option<&str>,
+        limits: Limits,
+    ) -> Result<QueryResult, QueryError> {
+        if at.is_some() || direction != Direction::Both {
+            return neighborhood(self.graph, root, direction, at, limits);
+        }
+        let adj = self
+            .both
+            .get_or_init(|| neighbors(self.graph, Direction::Both, None))
+            .as_ref()
+            .map_err(|e| *e)?;
+        walk(self.graph, root, adj, limits, true)
+    }
+
+    pub fn impact(&self, root: &str, limits: Limits) -> Result<QueryResult, QueryError> {
+        let adj = self.impact.get_or_init(|| dependencies(self.graph));
+        walk(self.graph, root, adj, limits, true)
+    }
+}
+
+fn ordered(mut adj: Adjacency) -> Adjacency {
+    for list in adj.values_mut() {
+        list.sort_by(|a, b| (&a.to, &a.link).cmp(&(&b.to, &b.link)));
+    }
     adj
 }
 
 fn walk(
     graph: &ValidatedGraph,
     root: &str,
-    mut adj: Adjacency,
+    adj: &Adjacency,
     limits: Limits,
     includes_unversioned_structure: bool,
 ) -> Result<QueryResult, QueryError> {
@@ -263,9 +321,6 @@ fn walk(
     }
     if graph.node(root).is_none() {
         return Err(QueryError::UnknownRoot);
-    }
-    for list in adj.values_mut() {
-        list.sort_by(|a, b| (&a.to, &a.link).cmp(&(&b.to, &b.link)));
     }
     // Explore each (node, confirmed-path flag) state independently; an
     // inferred path must not suppress a later confirmed path. BFS keeps the
@@ -341,6 +396,48 @@ mod tests {
     const FIXTURE: &[u8] = include_bytes!("../../../fixtures/graph-v1.json");
     fn fixture() -> ValidatedGraph {
         decode(FIXTURE, "domain.synthetic", ValidationMode::Synthetic).unwrap()
+    }
+
+    #[test]
+    fn cached_traversal_matches_fresh_queries_for_every_root_and_cutoff() {
+        let graph = fixture();
+        let traversal = Traversal::new(&graph);
+        for id in graph.graph().nodes.iter().map(Node::id).chain(["unknown"]) {
+            for limits in [
+                Limits::default(),
+                Limits {
+                    depth: 1,
+                    nodes: 3,
+                    steps: 2,
+                },
+                Limits {
+                    nodes: 0,
+                    ..Limits::default()
+                },
+            ] {
+                assert_eq!(traversal.impact(id, limits), impact(&graph, id, limits));
+                for direction in [Direction::Both, Direction::Outgoing, Direction::Incoming] {
+                    for at in [
+                        None,
+                        Some("2025-01-01T00:00:00Z"),
+                        Some("2026-01-01T00:00:00Z"),
+                        Some("bad"),
+                    ] {
+                        assert_eq!(
+                            traversal.lineage(id, direction, at, limits),
+                            neighborhood(&graph, id, direction, at, limits)
+                        );
+                    }
+                }
+            }
+        }
+        let mut raw = graph.graph().clone();
+        raw.relationships.clear();
+        let empty = validate(raw, graph.domain(), graph.mode()).unwrap();
+        assert_ne!(
+            traversal.impact("asset.a", Limits::default()),
+            Traversal::new(&empty).impact("asset.a", Limits::default())
+        );
     }
 
     #[test]
