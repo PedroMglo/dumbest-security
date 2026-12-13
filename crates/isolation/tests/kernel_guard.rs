@@ -32,9 +32,23 @@ fn main() {
     }
     let _guard = OfflineGuard::enter().expect("mandatory isolation must be available");
     probe();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .arg("--child").status().unwrap();
-    assert!(child.success(), "child lost network guard");
+    // std::process::Command may itself need socketpair on Linux. Use a
+    // minimal fork/exec probe with prepared C strings; no endpoint is contacted.
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let exe = CString::new(std::env::current_exe().unwrap().as_os_str().as_bytes()).unwrap();
+    let arg = CString::new("--child").unwrap();
+    let argv = [exe.as_ptr(), arg.as_ptr(), std::ptr::null()];
+    // SAFETY: this test is a dedicated single-threaded process. The child
+    // performs only async-signal-safe execv/_exit before replacing its image.
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0);
+    if pid == 0 {
+        unsafe { libc::execv(exe.as_ptr(), argv.as_ptr()); libc::_exit(127); }
+    }
+    let mut status = 0;
+    assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+    assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+            "child lost network guard or exec failed");
 }
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
 fn main() {

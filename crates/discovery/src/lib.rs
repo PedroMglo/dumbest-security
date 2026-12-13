@@ -74,7 +74,7 @@ mod linux {
 
     struct Walker<'a> {
         guard: &'a OfflineGuard, limits: Limits, recursive: bool, cancel: &'a AtomicBool,
-        deadline: Instant, report: ScanReport, seen: HashSet<PathBuf>, stopped: bool,
+        deadline: Instant, report: ScanReport, seen_candidates: HashSet<PathBuf>, stopped: bool,
     }
     impl Walker<'_> {
         fn permitted(&mut self, path: &Path) -> bool {
@@ -113,7 +113,7 @@ mod linux {
             self.visit(&parent, name, path, None, 0);
         }
         fn visit(&mut self, parent: &File, name: &OsStr, path: &Path, device: Option<u64>, depth: usize) {
-            if self.stopped || !self.seen.insert(path.to_owned()) || !self.take() || !self.permitted(path) { return; }
+            if self.stopped || !self.take() || !self.permitted(path) { return; }
             let Ok(file) = open_path(parent.as_raw_fd(), name, false) else {
                 self.report.skip(SkipReason::InaccessibleOrChanged); return;
             };
@@ -121,7 +121,7 @@ mod linux {
             if meta.file_type().is_symlink() { self.report.skip(SkipReason::Symlink); return; }
             if device.is_some_and(|d| d != meta.dev()) { self.report.skip(SkipReason::DeviceBoundary); return; }
             if meta.is_file() {
-                if let Some(kind) = classify(&name.to_string_lossy()) {
+                if let Some(kind) = classify(&name.to_string_lossy()).filter(|_| self.seen_candidates.insert(path.to_owned())) {
                     self.report.candidates.push(Candidate {
                         path_hex: path_hex(path.as_os_str().as_bytes()), kind,
                         size_bytes: meta.len(), evidence: Evidence::FilenameOnly,
@@ -151,11 +151,11 @@ mod linux {
     }
     pub fn scan(guard: &OfflineGuard, targets: &[PathBuf], recursive: bool, limits: Limits,
                 cancel: &AtomicBool) -> Result<ScanReport, &'static str> {
-        if targets.is_empty() || !limits.valid() { return Err("invalid_scan_request"); }
+        if targets.is_empty() || targets.len() > 1024 || !limits.valid() { return Err("invalid_scan_request"); }
         let cwd = std::env::current_dir().map_err(|_| "invalid_working_directory")?;
         let mut walker = Walker { guard, limits, recursive, cancel,
             deadline: Instant::now()+limits.time, report: ScanReport::default(),
-            seen: HashSet::new(), stopped: false };
+            seen_candidates: HashSet::new(), stopped: false };
         let mut paths = Vec::new();
         for t in targets {
             if let Some(path) = normalize(t, &cwd) { paths.push(path); }

@@ -50,7 +50,10 @@ impl CandidateKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkipReason {
-    DeniedPath, NonlocalMount, Symlink, SpecialFile, DeviceBoundary,
+    DeniedPath,
+    #[serde(rename = "nonlocal_or_unknown_mount")]
+    NonlocalMount,
+    Symlink, SpecialFile, DeviceBoundary,
     InaccessibleOrChanged, DepthLimit, NonrecursiveDirectory, BudgetExhausted, Cancelled,
 }
 impl SkipReason {
