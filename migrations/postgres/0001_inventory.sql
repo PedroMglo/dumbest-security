@@ -15,10 +15,10 @@ CREATE TABLE scan_skips (
 );
 CREATE TABLE occurrences (
     run_id TEXT NOT NULL REFERENCES scan_runs(run_id) ON DELETE CASCADE,
-    path_hex TEXT NOT NULL,
+    occurrence_index INTEGER NOT NULL CHECK (occurrence_index BETWEEN 0 AND 999999),
     kind TEXT NOT NULL,
     profile_id TEXT NOT NULL CHECK (length(profile_id) BETWEEN 1 AND 64),
     size_bytes BIGINT NOT NULL CHECK (size_bytes >= 0),
     evidence TEXT NOT NULL CHECK (evidence = 'filename_only'),
-    PRIMARY KEY (run_id, path_hex)
+    PRIMARY KEY (run_id, occurrence_index)
 );

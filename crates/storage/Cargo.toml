@@ -13,3 +13,10 @@ serde_json.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+postgres-synthetic = []
+
+[[test]]
+name = "postgres_synthetic"
+required-features = ["postgres-synthetic"]
