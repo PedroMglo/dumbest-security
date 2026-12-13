@@ -6,7 +6,7 @@ The pure resolver in ds-lineage accepts adapter-assigned opaque reference keys, 
 
 ## Lifecycle
 
-The pure Rust lifecycle evaluator takes an explicit RFC3339 evaluation time and a configurable warning horizon. It distinguishes absent/partial validity, before recorded start, within recorded window, approaching recorded end and recorded end passed. It does not establish active status, successful use, revocation or actual rotation. No ambient clock or remote verification. Certificate validity is assessed only from recorded version intervals; these fields are not yet populated from certificate parsers.
+The pure Rust lifecycle evaluator takes an explicit RFC3339 evaluation time and a configurable warning horizon. It distinguishes absent/partial validity, before recorded start, within recorded window, approaching recorded end and recorded end passed. It does not establish active status, successful use, revocation or actual rotation. No ambient clock or remote verification. Certificate validity is assessed only from recorded version intervals; the [synthetic public certificate projection](pki.md) supplies these fields only in the sealed test process.
 
 ## Governance
 

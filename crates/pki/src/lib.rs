@@ -2,7 +2,9 @@
 //! Public X.509 evidence in an already sealed computation worker.
 //! The caller supplies both the bytes and evaluation time. No trust store,
 //! network, locator, raw names, serials, public keys or fingerprints in output.
+mod projection;
 use ds_isolation::MemoryGuard;
+pub use projection::inspect_synthetic_graph;
 use serde::Serialize;
 use x509_parser::{
     certification_request::X509CertificationRequest,
@@ -20,6 +22,7 @@ pub enum Refusal {
     Malformed,
     Duplicate,
     UnverifiedRequest,
+    InvalidProjection,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

@@ -56,6 +56,7 @@ fn main() {
     let guard = guard.restrict_to_memory().unwrap();
     let now = 1767225601;
     let bundle = inspect(&guard, &pem, now).unwrap();
+    check_projection(&guard, &pem, now);
     let items = &bundle.certificates;
     assert_eq!(items.len(), 6);
     assert_eq!(items[0].matching_signers, [1, 2]);
@@ -99,4 +100,53 @@ fn main() {
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
 fn main() {
     assert!(ds_isolation::OfflineGuard::enter().is_err());
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn check_projection(guard: &ds_isolation::MemoryGuard, pem: &[u8], now: i64) {
+    use ds_domain::graph::{validate, Confidence, Relation, ValidationMode};
+    use ds_governance::{evaluate, Rule};
+    use ds_pki::inspect_synthetic_graph;
+    let graph = inspect_synthetic_graph(guard, pem, now - 1).unwrap();
+    let g = graph.graph();
+    assert!(graph.has_incomplete_coverage());
+    assert_eq!(g.nodes.len(), 19);
+    assert_eq!(g.observations.len(), 6);
+    assert!(g
+        .relationships
+        .iter()
+        .all(|r| r.confidence == Confidence::Inferred
+            && r.relation == Relation::SignedBy
+            && r.observation_ids.len() == 2));
+    assert_eq!(
+        g.relationships
+            .iter()
+            .filter(|r| r.from_id == "version.0")
+            .count(),
+        2
+    );
+    let impact = ds_lineage::impact(&graph, "version.3", Default::default()).unwrap();
+    for id in ["version.2", "version.0", "version.5"] {
+        assert!(impact
+            .reached
+            .iter()
+            .any(|r| r.id == id && !r.confirmed_path_found));
+    }
+    assert!(!impact.reached.iter().any(|r| r.id == "version.4"));
+    let expired = |at| {
+        evaluate(&graph, at, Default::default())
+            .unwrap()
+            .findings
+            .into_iter()
+            .filter(|f| f.rule == Rule::CertificateRecordedEndPassed)
+            .count()
+    };
+    assert_eq!(expired("2026-01-01T00:00:00Z"), 0);
+    assert_eq!(expired("2026-01-01T00:00:01Z"), 5);
+    assert!(validate(g.clone(), graph.domain(), ValidationMode::Catalog).is_err());
+    let transport = serde_json::to_string(g).unwrap();
+    for forbidden in ["canary", "intermediate", "BEGIN", "root", "invalid"] {
+        assert!(!transport.contains(forbidden));
+    }
+    assert!(inspect_synthetic_graph(guard, pem, i64::MAX).is_err());
 }

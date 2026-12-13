@@ -415,8 +415,12 @@ dependencies = [
 name = "ds-pki"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "data-encoding",
+ "ds-domain",
+ "ds-governance",
  "ds-isolation",
+ "ds-lineage",
  "rcgen",
  "serde",
  "serde_json",

@@ -8,3 +8,9 @@ The separate Rust crate ds-pki operates on bytes already resident in a worker se
 - A separate DER CSR check reports the algorithm only after verifying the request's signature. It makes no issuance assertion.
 
 Run `cargo test --offline --locked -p ds-pki --test certificates`. rcgen generates ephemeral synthetic keys and certificates before sealing. Tests cover cross-signing, a same-name unrelated CA, renewal, expiry boundaries, modified CSR, duplicate and mixed bundles, every truncated prefix of a generated leaf and output redaction. Parsing uses x509-parser and signature verification uses ring. Full path validation, larger adversarial corpora and an independently reviewed worker transport remain open.
+
+## Synthetic lineage
+
+`inspect_synthetic_graph` accepts a guarded bundle and a caller-supplied observation second. It runs the parser internally. Each position becomes a separate certificate asset with a version, occurrence and synthetic observation. A matching public key does not merge assets or establish renewal. Each candidate signature yields an inferred SIGNED_BY edge with both observation IDs. A graph may contain several candidates or cycles. Coverage stays partial. The domain validator refuses the resulting graph in catalog mode.
+
+The inclusive final second of certificate validity becomes the exclusive start of the next second in graph-v1. An unrepresentable bound refuses the projection. Integration tests traverse potential impact from a root through a cross-signed CA, exclude a same-name unrelated CA and check expiry on both sides of that boundary. The projection stays within the sealed test process.
