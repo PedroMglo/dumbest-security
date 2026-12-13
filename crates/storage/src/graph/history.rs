@@ -2,7 +2,7 @@
 //! encrypted catalog. A path is neither file identity nor credential identity.
 use super::{insert_on, GraphStoragePort, SqliteGraphCatalog};
 use crate::StorageError::{self, Conflict, Corrupt, InvalidRecord, Unavailable};
-use ds_domain::snapshot::{Snapshot, SnapshotReader};
+use ds_domain::snapshot::{filename_graph, Profile, Snapshot, SnapshotReader};
 use ds_domain::{
     coverage::{CoverageReader, Summary},
     graph::{self, Method, ValidatedGraph, ValidationMode},
@@ -83,10 +83,12 @@ impl SqliteGraphCatalog {
             .prepare("SELECT ordinal,profile FROM locations WHERE snapshot_id=?1 ORDER BY ordinal")
             .map_err(|_| Corrupt)?;
         let mut rows = stmt.query([run.as_str()]).map_err(|_| Corrupt)?;
+        let mut profiles = Vec::with_capacity(g.observations.len());
         for (i, o) in g.observations.iter().enumerate() {
             let row = rows.next().map_err(|_| Corrupt)?.ok_or(Corrupt)?;
             let ordinal: usize = row.get(0).map_err(|_| Corrupt)?;
             let profile: String = row.get(1).map_err(|_| Corrupt)?;
+            profiles.push(Profile::parse(&profile).ok_or(Corrupt)?.label());
             if ordinal != i
                 || o.subject_id != format!("occ.{i:05}")
                 || o.method != Method::Filename
@@ -96,7 +98,18 @@ impl SqliteGraphCatalog {
                 return Err(Corrupt);
             }
         }
-        if rows.next().map_err(|_| Corrupt)?.is_some() {
+        if rows.next().map_err(|_| Corrupt)?.is_some()
+            || filename_graph(
+                &summary,
+                &self.domain,
+                &g.scan_runs[0].started_at,
+                &completed,
+                profiles.into_iter(),
+            )
+            .map_err(|_| Corrupt)?
+            .graph()
+                != g
+        {
             return Err(Corrupt);
         }
         Ok(())
@@ -129,6 +142,18 @@ impl SqliteGraphCatalog {
             .completed_at
             .as_deref()
             .ok_or(InvalidRecord)?;
+        let expected = filename_graph(
+            &summary,
+            &self.domain,
+            &g.scan_runs[0].started_at,
+            completed,
+            report.candidates.iter().map(|c| c.profile_id.as_str()),
+        )
+        .map_err(|_| InvalidRecord)?;
+        if expected.graph() != g {
+            return Err(InvalidRecord);
+        }
+        drop(expected);
         let secret = Zeroizing::new(
             self.connection
                 .query_row(
@@ -320,7 +345,6 @@ impl SnapshotReader for SqliteGraphCatalog {
         let Some(graph) = self.load_graph(run)? else {
             return Ok(None);
         };
-        self.check_history(run, &graph)?;
         let summary = self.coverage(run)?.ok_or(Corrupt)?;
         Ok(Some(Snapshot::from_graph(summary, &graph).ok_or(Corrupt)?))
     }
@@ -362,6 +386,18 @@ mod tests {
         db.record_scan(&run, &graph, &report, &["/synthetic".into()], false)
             .unwrap();
         db.check_history(&run, &graph).unwrap();
+        let mut unrelated = graph.graph().clone();
+        if let graph::Node::Source { source_type, .. } = &mut unrelated.nodes[0] {
+            *source_type = graph::SourceType::Vault;
+        }
+        let unrelated = graph::validate(unrelated, graph.domain(), graph.mode()).unwrap();
+        assert_eq!(db.check_history(&run, &unrelated), Err(Corrupt));
+        let other = RunId::parse("other").unwrap();
+        assert_eq!(
+            db.record_scan(&other, &unrelated, &report, &["/synthetic".into()], false),
+            Err(InvalidRecord)
+        );
+        assert!(db.load_graph(&other).unwrap().is_none());
         db.connection
             .execute(
                 "INSERT INTO locations VALUES ('one',zeroblob(32),0,0,'dotenv')",

@@ -249,8 +249,7 @@ impl SqliteGraphCatalog {
             .map_err(|_| Corrupt)?;
         for row in rows {
             let id = ds_domain::RunId::parse(&row.map_err(|_| Corrupt)?).ok_or(Corrupt)?;
-            let graph = self.load_graph(&id)?.ok_or(Corrupt)?;
-            self.check_history(&id, &graph)?;
+            self.load_graph(&id)?.ok_or(Corrupt)?;
         }
         Ok(())
     }

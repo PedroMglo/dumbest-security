@@ -14,12 +14,12 @@ pub const MAX_BYTES: usize = 512 * 1024;
 macro_rules! profile_labels {
     ($($variant:ident => $name:literal),+ $(,)?) => {
         #[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Deserialize)]
-        enum Profile { $(#[serde(rename=$name)] $variant),+ }
+        pub enum Profile { $(#[serde(rename=$name)] $variant),+ }
         impl Profile {
-            fn parse(name:&str)->Option<Self> {
+            pub fn parse(name:&str)->Option<Self> {
                 match name { $($name => Some(Self::$variant),)+ _ => None }
             }
-            fn label(self)->&'static str {
+            pub fn label(self)->&'static str {
                 match self { $(Self::$variant => $name,)+ }
             }
         }

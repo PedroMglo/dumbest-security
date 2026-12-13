@@ -113,12 +113,35 @@ pub fn query(
     }
     if matches!(
         cmd,
-        "trace" | "verify" | "copy" | "history" | "diff" | "coverage"
+        "reconcile" | "trace" | "verify" | "copy" | "history" | "diff" | "coverage"
     ) {
         let dir = PathBuf::from(args.next()?);
         let keys = PathBuf::from(args.next()?);
         let domain = args.next()?.into_string().ok()?;
         let mut db = SqliteGraphCatalog::local(guard, &dir, &keys, &domain, false).ok()?;
+        if cmd == "reconcile" {
+            use ds_storage::graph::reconcile::{Filter, Status};
+            let first = RunId::parse(args.next()?.to_str()?)?;
+            let second = RunId::parse(args.next()?.to_str()?)?;
+            let mut filter = Filter::default();
+            while let Some(flag) = args.next() {
+                let value = args.next()?;
+                let value = value.to_str()?;
+                match flag.to_str()? {
+                    "--after" if filter.after.is_none() => filter.after = Some(value.parse().ok()?),
+                    "--profile" if filter.profile.is_none() => {
+                        filter.profile = Some(ds_domain::snapshot::Profile::parse(value)?)
+                    }
+                    "--status" if filter.status.is_none() => {
+                        filter.status = Some(Status::parse(value)?)
+                    }
+                    _ => return None,
+                }
+            }
+            return Some(
+                json!({"schema_version":1,"page":db.reconcile(&first,&second,filter).ok()?}),
+            );
+        }
         if cmd == "trace" {
             let anchor = RunId::parse(args.next()?.to_str()?)?;
             let occurrence = args.next()?.into_string().ok()?;
@@ -319,6 +342,15 @@ fn reviews(
             "--through" if filter.through.is_none() => filter.through = Some(value.parse().ok()?),
             "--after" if filter.after.is_none() => filter.after = Some(value.parse().ok()?),
             "--owner" if filter.owner.is_none() => filter.owner = Some(value.parse().ok()?),
+            "--profile" if filter.profile.is_none() => {
+                filter.profile = Some(ds_domain::snapshot::Profile::parse(value)?)
+            }
+            "--purpose" if filter.purpose.is_none() => {
+                filter.purpose = Some(Purpose::parse(value)?)
+            }
+            "--requires-review" if filter.requires_review.is_none() => {
+                filter.requires_review = Some(value.parse().ok()?)
+            }
             "--state" if filter.state.is_none() => filter.state = Some(State::parse(value)?),
             _ => return None,
         }

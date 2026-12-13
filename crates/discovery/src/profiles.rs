@@ -358,6 +358,10 @@ mod tests {
     fn registry_ids_are_unique_and_bounded() {
         let ids: std::collections::BTreeSet<_> = PROFILES.iter().map(|p| p.id).collect();
         assert_eq!(ids.len(), PROFILES.len());
+        for id in ids {
+            let profile = ds_domain::snapshot::Profile::parse(id).expect("missing storage profile");
+            assert_eq!(profile.label(), id);
+        }
         assert!(PROFILES
             .iter()
             .all(|p| !p.id.is_empty() && p.id.len() <= 64 && !p.patterns.is_empty()));

@@ -835,8 +835,75 @@ fn location_reviews_replay_corrections_without_promoting_carried_claims() {
     assert!(save("other", &file).status.success());
     let other = query(&["reviews", db, key, "lab", "other", first]);
     assert_eq!(other["page"]["items"][0]["owner"], 0);
+    let pending = query(&[
+        "reviews",
+        db,
+        key,
+        "lab",
+        "r2",
+        first,
+        "--purpose",
+        "service",
+        "--profile",
+        "dotenv",
+        "--requires-review",
+        "true",
+    ]);
+    assert_eq!(pending["page"]["items"][0], *entry);
+    assert_eq!(entry["profile"], "dotenv");
+    assert_eq!(
+        query(&[
+            "reviews",
+            db,
+            key,
+            "lab",
+            "r2",
+            first,
+            "--requires-review",
+            "false"
+        ])["page"]["items"],
+        serde_json::json!([])
+    );
+    let annotate = cli(&[
+        "annotate",
+        db,
+        key,
+        "lab",
+        "r2",
+        "occ.00103",
+        "3",
+        "2",
+        "13",
+        "service",
+        "reviewed",
+        first,
+    ]);
+    assert!(annotate.status.success());
+    // Filtering attention must precede the page limit even when the only
+    // resolved location occurs after 100 pending entries.
+    let resolved = query(&[
+        "reviews",
+        db,
+        key,
+        "lab",
+        "r2",
+        first,
+        "--requires-review",
+        "false",
+    ]);
+    assert_eq!(resolved["page"]["items"][0]["occurrence"], "occ.00103");
+    assert!(resolved["page"]["next_after"].is_null());
+    for (flag, value) in [
+        ("--purpose", "other"),
+        ("--profile", "CANARY"),
+        ("--requires-review", "1"),
+    ] {
+        assert!(!cli(&["reviews", db, key, "lab", "r2", first, flag, value])
+            .status
+            .success());
+    }
     let events = query(&["events", db, key, "lab", "1"]);
-    assert_eq!(events["events"].as_array().unwrap().len(), 1);
+    assert_eq!(events["events"].as_array().unwrap().len(), 2);
     assert_eq!(events["events"][0]["prior"], 1);
     for marker in ["CANARY", "location_tag", "scope", "path_hex"] {
         assert!(!events.to_string().contains(marker));
@@ -964,4 +1031,103 @@ fn candidate_limit_preserves_partial_coverage_for_sqlite_and_pipes() {
     let snapshot: serde_json::Value = serde_json::from_slice(&wire.stdout).unwrap();
     assert_eq!(snapshot["summary"], coverage);
     assert!(!snapshot.to_string().contains("CANARY"));
+}
+
+#[test]
+fn reconcile_scoped_locations_without_leaking_paths_or_promoting_gaps() {
+    use std::os::unix::fs::DirBuilderExt;
+    let f = Fixture::new();
+    let keys = f.keys();
+    let dir = f.0.join("db");
+    let root = f.0.join("scope");
+    for d in [&dir, &root] {
+        fs::DirBuilder::new().mode(0o700).create(d).unwrap();
+    }
+    let (db, key) = (dir.to_str().unwrap(), keys.to_str().unwrap());
+    let save = |name: &str, opts: &[&str]| {
+        let mut args = vec!["--save", db, key, "lab", name, "--summary"];
+        args.extend_from_slice(opts);
+        run(&args, &[&root]).status.code()
+    };
+    for file in ["A-CANARY.env", "b.json", "c.json"] {
+        fs::write(root.join(file), b"x").unwrap();
+    }
+    assert_eq!(save("before", &[]), Some(0));
+    fs::rename(root.join("A-CANARY.env"), root.join("z.env")).unwrap();
+    fs::write(root.join("b.json"), b"xx").unwrap();
+    assert_eq!(save("gap", &["--max-entries", "1"]), Some(2));
+    assert_eq!(save("after", &[]), Some(0));
+    let compare = |a: &str, b: &str, opts: &[&str]| {
+        let mut args = vec!["reconcile", db, key, "lab", a, b];
+        args.extend_from_slice(opts);
+        query(&args)["page"].clone()
+    };
+    let result = compare("before", "after", &[]);
+    let rows = result["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    for (row, status) in rows.iter().zip([
+        "only_in_first",
+        "metadata_changed",
+        "metadata_equal",
+        "only_in_second",
+    ]) {
+        assert_eq!(row["status"], status);
+    }
+    assert_eq!(rows[1]["first"]["occurrence"], "occ.00001");
+    assert_eq!(rows[1]["second"]["occurrence"], "occ.00000");
+    assert!(rows[0]["second"].is_null() && rows[3]["first"].is_null());
+    assert_eq!(result["absence_is_not_proof"], true);
+    for s in ["CANARY", "size_bytes", "path_hex", "location_tag", "scope"] {
+        assert!(!result.to_string().contains(s));
+    }
+    for (a, b, status) in [
+        ("before", "gap", "unknown_in_second"),
+        ("gap", "after", "unknown_in_first"),
+    ] {
+        let p = compare(a, b, &[]);
+        assert_eq!(p["items"].as_array().unwrap().len(), 3);
+        assert!(p["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["status"] == status));
+    }
+    let one = compare(
+        "before",
+        "after",
+        &["--profile", "dotenv", "--status", "only_in_second"],
+    );
+    assert_eq!(one["items"].as_array().unwrap().len(), 1);
+    assert_eq!(save("shallow", &["--no-recursive"]), Some(0));
+    for args in [
+        vec!["after", "before"],
+        vec!["after", "shallow"],
+        vec!["before", "before"],
+        vec!["before", "after", "--after", "39998"],
+        vec!["before", "after", "--profile", "CANARY"],
+        vec!["before", "after", "--status", "deleted"],
+        vec!["before", "after", "--after", "1", "--after", "2"],
+    ] {
+        let mut command = vec!["reconcile", db, key, "lab"];
+        command.extend(args);
+        let out = cli(&command);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        assert_eq!(out.stderr, b"{\"error\":\"query_failed\"}\n");
+    }
+    for i in 0..103 {
+        fs::write(root.join(format!("{i}.json")), b"").unwrap();
+    }
+    assert_eq!(save("wide", &[]), Some(0));
+    let first = compare("after", "wide", &["--status", "only_in_second"]);
+    assert_eq!(first["items"].as_array().unwrap().len(), 100);
+    let cursor = first["next_after"].as_u64().unwrap().to_string();
+    let rest = compare(
+        "after",
+        "wide",
+        &["--status", "only_in_second", "--after", &cursor],
+    );
+    assert!(rest["next_after"].is_null());
+    assert_eq!(rest["items"].as_array().unwrap().len(), 3);
+    assert_eq!(rest["items"][0]["second"]["occurrence"], "occ.00100");
 }

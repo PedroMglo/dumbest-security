@@ -1,7 +1,8 @@
 //! Append-only local annotations for a scoped location. No arbitrary text,
 //! global location handles or automatic evidence promotion.
-use super::SqliteGraphCatalog;
+use super::{GraphStoragePort, SqliteGraphCatalog};
 use crate::StorageError::{self, Conflict, Corrupt, InvalidRecord, Unavailable};
+use ds_domain::snapshot::Profile;
 use ds_domain::{coverage::CoverageReader, graph, RunId};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
@@ -71,10 +72,14 @@ pub struct Filter {
     pub after: Option<u32>,
     pub owner: Option<u32>,
     pub state: Option<State>,
+    pub profile: Option<Profile>,
+    pub purpose: Option<Purpose>,
+    pub requires_review: Option<bool>,
 }
 #[derive(Serialize)]
 pub struct Entry {
     occurrence: String,
+    profile: Profile,
     event_id: Option<u32>,
     owner: u32,
     purpose: Purpose,
@@ -205,6 +210,7 @@ impl SqliteGraphCatalog {
     pub fn reviews(&mut self, run: &RunId, at: &str, filter: Filter) -> Result<Page, StorageError> {
         let at = nanos(at)?;
         let coverage = self.coverage(run)?.ok_or(InvalidRecord)?;
+        self.load_graph(run)?.ok_or(Corrupt)?;
         let last: i64 = self
             .connection
             .query_row(
@@ -219,7 +225,7 @@ impl SqliteGraphCatalog {
         }
         let mut stmt=self.connection.prepare(
             "SELECT l.ordinal,e.event_id,coalesce(e.owner,0),coalesce(e.purpose,'unknown'),coalesce(e.state,'pending'),
-                    coalesce(e.snapshot_id<>l.snapshot_id,0),coalesce(a.size_bytes<>l.size_bytes OR a.profile<>l.profile,0)
+                    coalesce(e.snapshot_id<>l.snapshot_id,0),coalesce(a.size_bytes<>l.size_bytes OR a.profile<>l.profile,0),l.profile
              FROM locations l JOIN history h USING(snapshot_id)
              LEFT JOIN review_events e ON e.sequence=(
                 SELECT x.sequence FROM review_events x
@@ -229,7 +235,9 @@ impl SqliteGraphCatalog {
              WHERE l.snapshot_id=?1 AND h.domain_id=?2 AND l.ordinal>?5
                AND (?6 IS NULL OR coalesce(e.owner,0)=?6)
                AND (?7 IS NULL OR coalesce(e.state,'pending')=?7)
-             ORDER BY l.ordinal LIMIT 101"
+               AND (?8 IS NULL OR l.profile=?8)
+               AND (?9 IS NULL OR coalesce(e.purpose,'unknown')=?9)
+             ORDER BY l.ordinal"
         ).map_err(|_|Corrupt)?;
         let mut rows = stmt
             .query(params![
@@ -239,25 +247,40 @@ impl SqliteGraphCatalog {
                 at,
                 filter.after.map(i64::from).unwrap_or(-1),
                 filter.owner,
-                filter.state.map(State::label)
+                filter.state.map(State::label),
+                filter.profile.map(Profile::label),
+                filter.purpose.map(Purpose::label)
             ])
             .map_err(|_| Corrupt)?;
         let mut items = Vec::new();
         let mut next_after = None;
         let mut previous = None;
         while let Some(row) = rows.next().map_err(|_| Corrupt)? {
-            if items.len() == 100 {
-                next_after = previous;
-                break;
-            }
             let n: u32 = row.get(0).map_err(|_| Corrupt)?;
-            previous = Some(n);
             let owner = row.get(2).map_err(|_| Corrupt)?;
             let state =
                 State::parse(&row.get::<_, String>(4).map_err(|_| Corrupt)?).ok_or(Corrupt)?;
             let carried = row.get(5).map_err(|_| Corrupt)?;
             let changed = row.get(6).map_err(|_| Corrupt)?;
+            let requires_review = state != State::Reviewed
+                || owner == 0
+                || carried
+                || changed
+                || !coverage.complete_within_requested_scope;
+            if filter
+                .requires_review
+                .is_some_and(|expected| expected != requires_review)
+            {
+                continue;
+            }
+            if items.len() == 100 {
+                next_after = previous;
+                break;
+            }
+            previous = Some(n);
             items.push(Entry {
+                profile: Profile::parse(&row.get::<_, String>(7).map_err(|_| Corrupt)?)
+                    .ok_or(Corrupt)?,
                 occurrence: format!("occ.{n:05}"),
                 event_id: row.get(1).map_err(|_| Corrupt)?,
                 owner,
@@ -266,11 +289,7 @@ impl SqliteGraphCatalog {
                 state,
                 carried_from_another_scan: carried,
                 size_or_profile_changed: changed,
-                requires_review: state != State::Reviewed
-                    || owner == 0
-                    || carried
-                    || changed
-                    || !coverage.complete_within_requested_scope,
+                requires_review,
             });
         }
         Ok(Page {

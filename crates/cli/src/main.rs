@@ -24,13 +24,16 @@ fn main() -> std::process::ExitCode {
   annotate ABS_DIR KEY_DIR DOMAIN RUN OCC EVENT PRIOR OWNER PURPOSE STATE EFFECTIVE_AT
   events ABS_DIR KEY_DIR DOMAIN [AFTER_SEQUENCE]
   reviews ABS_DIR KEY_DIR DOMAIN RUN RFC3339 [--through N] [--after ORDINAL]
-          [--owner ID] [--state pending|investigate|reviewed]
+          [--owner ID] [--state pending|investigate|reviewed] [--profile ID]
+          [--purpose unknown|service|personal|test|backup] [--requires-review true|false]
   history ABS_DIR KEY_DIR DOMAIN [AFTER_SEQUENCE]
   snapshot ABS_DIR KEY_DIR domain.synthetic RUN
   from-snapshot catalog|identity|find|plan|timeline|lineage|impact|review [QUERY_ARGS...]
   coverage ABS_DIR KEY_DIR DOMAIN RUN
   trace ABS_DIR KEY_DIR DOMAIN RUN OCCURRENCE [AFTER_SEQUENCE]
   diff ABS_DIR KEY_DIR DOMAIN FIRST SECOND
+  reconcile ABS_DIR KEY_DIR DOMAIN FIRST SECOND [--profile ID] [--after CURSOR]
+            [--status metadata_equal|metadata_changed|only_in_first|only_in_second|unknown_in_first|unknown_in_second]
   verify ABS_DIR KEY_DIR DOMAIN
   copy ABS_DIR KEY_DIR DOMAIN NEW_DIR NEW_KEY_DIR
   scan [--plan | --summary | --snapshot] [--save ABS_DIR KEY_DIR DOMAIN RUN] [--no-recursive]
@@ -150,9 +153,10 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         return std::process::ExitCode::SUCCESS;
     }
     if let Some(
-        command @ ("timeline" | "events" | "annotate" | "reviews" | "from-snapshot" | "snapshot"
-        | "identity" | "trace" | "plan" | "find" | "catalog" | "lineage" | "review"
-        | "impact" | "demo" | "verify" | "copy" | "coverage" | "history" | "diff"),
+        command @ ("reconcile" | "timeline" | "events" | "annotate" | "reviews" | "from-snapshot"
+        | "snapshot" | "identity" | "trace" | "plan" | "find" | "catalog" | "lineage"
+        | "review" | "impact" | "demo" | "verify" | "copy" | "coverage" | "history"
+        | "diff"),
     ) = cmd.to_str()
     {
         let Ok(guard) = ds_isolation::OfflineGuard::enter() else {

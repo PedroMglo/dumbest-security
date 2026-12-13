@@ -4,6 +4,7 @@ pub mod history;
 mod keys;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod local;
+pub mod reconcile;
 pub mod reviews;
 use crate::StorageError;
 use ds_domain::{
@@ -132,9 +133,13 @@ impl GraphStoragePort for SqliteGraphCatalog {
             )
             .optional()
             .map_err(|_| StorageError::Corrupt)?;
-        bytes
-            .map(|b| graph::decode(&b, &self.domain, self.mode).map_err(|_| StorageError::Corrupt))
-            .transpose()
+        let Some(bytes) = bytes else { return Ok(None) };
+        let graph =
+            graph::decode(&bytes, &self.domain, self.mode).map_err(|_| StorageError::Corrupt)?;
+        if self.persistent {
+            self.check_history(snapshot, &graph)?;
+        }
+        Ok(Some(graph))
     }
 }
 

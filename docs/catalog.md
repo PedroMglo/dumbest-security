@@ -30,3 +30,18 @@ target/debug/dumbest-security reviews "$catalog_dir" "$key_dir" domain.lab run1 
 - The query time applies to declarations on a selected snapshot. It does not reconstruct historical filesystem state. At a given sequence watermark the last committed declaration already effective at the supplied time wins. A backdated correction can change earlier effective history. Use the original watermark to reproduce the earlier view. Use the returned through and next_after values as --through and --after for stable pagination. Events pages take an exclusive sequence cursor.
 - A carried declaration, unknown owner, changed size or profile, partial source coverage or unresolved state requires review. This remains true even if a different snapshot was marked reviewed. Missing paths never create deletion events. The annotation journal is append-only through the application. SQLite triggers guard updates and deletes. Integrity and foreign key checks cannot prevent replacement of the entire catalog with an older valid copy.
 - Retention is manual. No expiry, purge, automatic pruning or destructive action is implemented. Keep encrypted copies and their keys under the same access and retention controls. No in-place legacy plaintext upgrade is supported.
+
+## Reconcile recorded locations
+
+Use `reconcile DB KEYS DOMAIN FIRST SECOND` with two immutable runs in increasing commit order. The domain, normalized scope, recursion setting and registry version must match. Both graphs and their location indexes are checked in the same SQLite read transaction. No data is updated or removed. Each result references opaque occurrence IDs within the corresponding run and allowlisted profile labels. No path, byte length or comparison tag is returned.
+
+| Status | Meaning |
+| --- | --- |
+| metadata_equal | Size and routing profile agreed at the same path. File identity and contents remain unknown. |
+| metadata_changed | Size or routing profile differed at the same path. |
+| only_in_first, only_in_second | The other scan completed its requested coverage and had no candidate at that path. |
+| unknown_in_first, unknown_in_second | The scan missing that observation had a coverage gap. |
+
+Filter with `--profile ID` (either side) and `--status STATUS`. Up to 100 matches are returned per page. Pass the numeric `next_after` value to `--after` with the same runs and filters. A rename can produce two one-sided observations. Never infer creation, deletion or rotation from this view.
+
+The `reviews` command also accepts `--profile ID`, `--purpose unknown|service|personal|test|backup` and `--requires-review true|false`. A previously reviewed location can still require attention after a rescan. All filters apply before pagination.
