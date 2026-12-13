@@ -539,3 +539,46 @@ fn history_matches_scoped_locations_across_reordering_and_preserves_partial_cove
     assert!(!page.to_string().contains("b.env"));
     assert_eq!(query(&["verify", db, keys, "lab"])["verified"], true);
 }
+
+#[test]
+fn rejects_inherited_named_fifo_before_scan() {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let f = Fixture::new();
+    let pipe = f.0.join("named-pipe");
+    let name = CString::new(pipe.as_os_str().as_bytes()).unwrap();
+    // SAFETY: synthetic private fixture, NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let fd = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(pipe)
+        .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_dumbest-security"))
+        .args(["scan", "--summary"])
+        .arg(&f.0)
+        .stdin(fd)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert_eq!(out.stderr, b"{\"error\":\"offline_guard_unavailable\"}\n");
+}
+
+#[test]
+fn doctor_never_enables_content_on_success_or_refusal() {
+    let out = cli(&["doctor"]);
+    if out.status.success() {
+        let proof: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(proof["landlock_abi"].as_u64().unwrap() >= 3);
+        assert_eq!(proof["directory_open_denied"], true);
+        assert_eq!(proof["ipv4_socket_denied"], true);
+        assert_eq!(proof["content_scanning_enabled"], false);
+    } else {
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        assert_eq!(
+            out.stderr,
+            b"{\"error\":\"worker_isolation_unavailable\"}\n"
+        );
+    }
+}

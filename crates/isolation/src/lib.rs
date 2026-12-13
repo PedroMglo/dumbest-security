@@ -96,7 +96,11 @@ impl MountPolicy {
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod landlock;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod local;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use landlock::check_worker;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use local::{cancellation_flag, pin_postgres_endpoint};
 
@@ -261,8 +265,16 @@ mod linux {
                 if !policy.permits(&target) {
                     return Err(GuardError::StartupDescriptors);
                 }
-            } else if !(kind.is_char_device() || kind.is_fifo()) {
-                return Err(GuardError::StartupDescriptors);
+            } else {
+                let target = fs::read_link(path).map_err(err)?;
+                let anonymous_pipe =
+                    kind.is_fifo() && target.as_os_str().as_encoded_bytes().starts_with(b"pipe:[");
+                // SAFETY: existing standard descriptor, isatty only queries it.
+                let terminal = kind.is_char_device() && unsafe { libc::isatty(n as i32) } == 1;
+                let null = kind.is_char_device() && target == Path::new("/dev/null");
+                if !(anonymous_pipe || terminal || null) {
+                    return Err(GuardError::StartupDescriptors);
+                }
             }
         }
         Ok(())

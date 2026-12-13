@@ -17,6 +17,7 @@ fn main() -> std::process::ExitCode {
     if cmd == "--help" && args.next().is_none() {
         println!(
             "Experimental offline metadata CLI. Synthetic inputs only.
+  doctor
   profiles
   init-key KEY_DIR
   history ABS_DIR KEY_DIR DOMAIN [AFTER_SEQUENCE]
@@ -35,6 +36,19 @@ fn main() -> std::process::ExitCode {
 Scan and plan include sensitive reversible paths. Use scan --summary to omit them.
 Use a dedicated local directory with mode 0700. Plans cannot save snapshots.
 Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
+        );
+        return std::process::ExitCode::SUCCESS;
+    }
+    if cmd == "doctor" {
+        if args.next().is_some() {
+            return error("invalid_command");
+        }
+        let Ok(abi) = ds_isolation::check_worker() else {
+            return error("worker_isolation_unavailable");
+        };
+        println!(
+            "{}",
+            serde_json::json!({"landlock_abi":abi,"directory_open_denied":true,"ipv4_socket_denied":true,"content_scanning_enabled":false})
         );
         return std::process::ExitCode::SUCCESS;
     }
