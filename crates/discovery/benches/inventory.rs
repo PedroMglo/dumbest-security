@@ -39,12 +39,18 @@ fn main() {
     let cancel = AtomicBool::new(false);
     let mut dirty = Vec::new();
     let mut changed = None::<Instant>;
-    let candidate = root.join("synthetic-0.env");
-    let other = root.join("synthetic-0.unknown");
+    let active = root.join("active");
+    fs::create_dir(&active).unwrap();
+    let candidate = active.join("synthetic-0.env");
+    fs::rename(root.join("synthetic-0.env"), &candidate).unwrap();
+    let other = active.join("synthetic-0.unknown");
     let start = Instant::now();
     let end = follow(&guard, &root, 10, &cancel, |update| {
         if let Some(t) = changed {
             dirty.push(t.elapsed().as_micros());
+            assert!(update.selective);
+            assert_eq!(update.entries_checked, 2);
+            assert_eq!(update.coverage.visited, 2002);
         }
         let present = update.pass % 2 == 1;
         assert!(update.coverage.complete_within_requested_scope && !update.overflow_or_saturation);
@@ -69,7 +75,7 @@ fn main() {
     assert_eq!(dirty.len(), 7);
     dirty.sort_unstable();
     println!(
-        "watch_renames=7 interval_ms=100 median_notification_to_report_us={} total_ms={}",
+        "watch_renames=7 checked_per_change=2 scope_entries=2002 interval_ms=100 median_notification_to_report_us={} total_ms={}",
         dirty[3],
         total.as_millis()
     );

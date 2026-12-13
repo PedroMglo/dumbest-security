@@ -97,7 +97,7 @@ mod linux {
         time::Instant,
     };
 
-    const PATH_BUDGET: usize = 8 * 1024 * 1024;
+    pub(super) const PATH_BUDGET: usize = 8 * 1024 * 1024;
     struct Walker<'a> {
         guard: &'a OfflineGuard,
         limits: Limits,
@@ -162,7 +162,7 @@ mod linux {
             }
             let handle = match parent {
                 None => match &self.watch {
-                    Some(watch) => watch.root.try_clone(),
+                    Some(watch) => watch.open_scope(self.guard, path),
                     None => self.guard.target(path),
                 },
                 Some(dir) => self.guard.child(dir, path),
@@ -200,7 +200,11 @@ mod linux {
                     return;
                 }
                 self.logical_bytes += meta.len();
-                if let Some(profile) = profiles::classify_path(path) {
+                let profile = profiles::classify_path(path);
+                if let Some(watch) = &mut self.watch {
+                    watch.record(path, meta.len(), profile.is_some());
+                }
+                if let Some(profile) = profile {
                     if !self.seen_candidates.contains(path) {
                         let len = path.as_os_str().as_bytes().len();
                         if self.report.candidates.len() >= self.limits.candidates
@@ -239,10 +243,14 @@ mod linux {
                 return;
             }
             if let Some(watch) = &mut self.watch {
-                if watch.add(&file).is_err() {
-                    self.stopped = true;
-                    self.report.skip(SkipReason::InaccessibleOrChanged);
-                    return;
+                match watch.add(&file, path) {
+                    Ok(true) => {}
+                    Ok(false) => return,
+                    Err(_) => {
+                        self.stopped = true;
+                        self.report.skip(SkipReason::InaccessibleOrChanged);
+                        return;
+                    }
                 }
             }
             // Linux procfs descriptor anchor: the open directory remains stable

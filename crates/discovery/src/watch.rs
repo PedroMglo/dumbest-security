@@ -5,6 +5,7 @@ use ds_domain::coverage::Summary;
 use ds_isolation::OfflineGuard;
 use serde::Serialize;
 use std::{
+    collections::{BTreeMap, BTreeSet},
     ffi::CString,
     fs::File,
     io::{self, Read},
@@ -12,7 +13,7 @@ use std::{
         fd::{AsRawFd, FromRawFd},
         unix::fs::MetadataExt,
     },
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
@@ -33,17 +34,34 @@ const MASK: u32 = libc::IN_ATTRIB
     | libc::IN_ONLYDIR
     | libc::IN_EXCL_UNLINK;
 
+#[derive(Default)]
+struct Counts {
+    files: u64,
+    unknown: u64,
+    path_bytes: usize,
+    logical: u64,
+}
+struct Directory {
+    device: u64,
+    inode: u64,
+    counts: Counts,
+}
 pub(super) struct Subscriptions {
-    pub(super) root: File,
+    root: File,
+    root_path: PathBuf,
     pub(super) failed: bool,
     fd: File,
-    count: usize,
+    names: BTreeMap<i32, PathBuf>,
+    dirs: BTreeMap<PathBuf, Directory>,
+    refreshing: Option<PathBuf>,
 }
 
-#[derive(Default, Debug, Clone, Copy)]
+#[derive(Default, Debug)]
 struct Batch {
     dirty: bool,
     overflow: bool,
+    rebuild: bool,
+    changed: BTreeSet<i32>,
 }
 impl Batch {
     // Linux struct inotify_event has four native-endian 32-bit fields.
@@ -53,17 +71,32 @@ impl Batch {
             if bytes.len() < 16 {
                 return Err(io::ErrorKind::InvalidData.into());
             }
+            let wd = i32::from_ne_bytes(bytes[..4].try_into().unwrap());
             let mask = u32::from_ne_bytes(bytes[4..8].try_into().unwrap());
             let n = u32::from_ne_bytes(bytes[12..16].try_into().unwrap()) as usize;
             bytes = bytes.get(16 + n..).ok_or(io::ErrorKind::InvalidData)?;
             self.dirty = true;
             self.overflow |= mask & libc::IN_Q_OVERFLOW != 0;
+            self.rebuild |= wd < 0
+                || n == 0
+                || mask
+                    & (libc::IN_ISDIR
+                        | libc::IN_DELETE_SELF
+                        | libc::IN_MOVE_SELF
+                        | libc::IN_UNMOUNT
+                        | libc::IN_IGNORED)
+                    != 0;
+            if self.changed.len() < MAX_DIRECTORIES {
+                self.changed.insert(wd);
+            } else {
+                self.rebuild = true;
+            }
         }
         Ok(())
     }
 }
 impl Subscriptions {
-    fn new(root: &File) -> io::Result<Self> {
+    fn new(root: &File, path: &Path) -> io::Result<Self> {
         let root = root.try_clone()?;
         // SAFETY: integer flags only. The returned descriptor has one owner.
         let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
@@ -74,26 +107,146 @@ impl Subscriptions {
         let fd = unsafe { File::from_raw_fd(fd) };
         Ok(Self {
             root,
+            root_path: path.to_owned(),
             fd,
-            count: 0,
+            names: BTreeMap::new(),
+            dirs: BTreeMap::new(),
+            refreshing: None,
             failed: false,
         })
     }
-    pub(super) fn add(&mut self, dir: &File) -> io::Result<()> {
+    // Only the path recorded by the walker can be reopened. Event names
+    // are ignored. Descendants must still pass the original mount boundary.
+    pub(super) fn open_scope(&self, guard: &OfflineGuard, path: &Path) -> io::Result<File> {
+        let mut file = self.root.try_clone()?;
+        if self.refreshing.is_some() {
+            let root = &self.root_path;
+            let mut prefix = root.clone();
+            for component in path
+                .strip_prefix(root)
+                .map_err(|_| io::ErrorKind::PermissionDenied)?
+            {
+                prefix.push(component);
+                file = guard.child(&file, &prefix)?;
+                self.verify(&file, &prefix)?;
+            }
+        }
+        Ok(file)
+    }
+    fn verify(&self, file: &File, path: &Path) -> io::Result<()> {
+        let d = self.dirs.get(path).ok_or(io::ErrorKind::InvalidData)?;
+        let m = file.metadata()?;
+        if !m.is_dir() || (m.dev(), m.ino()) != (d.device, d.inode) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+    pub(super) fn record(&mut self, path: &Path, len: u64, matched: bool) {
+        let Some(dir) = path.parent().and_then(|p| self.dirs.get_mut(p)) else {
+            self.failed = true;
+            return;
+        };
+        let counts = &mut dir.counts;
+        counts.files += 1;
+        counts.logical += len;
+        if matched {
+            counts.path_bytes += path.as_os_str().len();
+        } else {
+            counts.unknown += 1;
+        }
+    }
+    pub(super) fn add(&mut self, dir: &File, path: &Path) -> io::Result<bool> {
+        if let Some(active) = &self.refreshing {
+            self.verify(dir, path)?;
+            // Each dirty directory owns only its immediate file counts.
+            return Ok(active == path);
+        }
         self.failed = true;
-        if self.count >= MAX_DIRECTORIES {
+        if self.dirs.len() >= MAX_DIRECTORIES {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let anchor = CString::new(format!("/proc/self/fd/{}", dir.as_raw_fd()))
             .map_err(|_| io::ErrorKind::InvalidInput)?;
         // SAFETY: procfs refers to a live verified directory descriptor. No
         // user-supplied path is re-resolved by the watch registration.
-        if unsafe { libc::inotify_add_watch(self.fd.as_raw_fd(), anchor.as_ptr(), MASK) } < 0 {
+        let wd = unsafe { libc::inotify_add_watch(self.fd.as_raw_fd(), anchor.as_ptr(), MASK) };
+        if wd < 0 {
             return Err(io::Error::last_os_error());
         }
-        self.count += 1;
+        let m = dir.metadata()?;
+        if self.names.insert(wd, path.to_owned()).is_some() || self.dirs.contains_key(path) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.dirs.insert(
+            path.to_owned(),
+            Directory {
+                device: m.dev(),
+                inode: m.ino(),
+                counts: Counts::default(),
+            },
+        );
         self.failed = false;
-        Ok(())
+        Ok(true)
+    }
+    fn refresh(
+        &mut self,
+        guard: &OfflineGuard,
+        dirty: &Batch,
+        end: Instant,
+        cancel: &AtomicBool,
+    ) -> Option<(Summary, u64)> {
+        if dirty.overflow || dirty.rebuild || dirty.changed.is_empty() {
+            return None;
+        }
+        let limits = Limits::default();
+        let mut checked = 0;
+        for wd in &dirty.changed {
+            let path = self.names.get(wd)?.clone();
+            self.dirs.get_mut(&path)?.counts = Counts::default();
+            self.refreshing = Some(path.clone());
+            let left = limits.entries.checked_sub(checked)?;
+            let report = linux::traverse(
+                guard,
+                std::slice::from_ref(&path),
+                true,
+                Limits {
+                    entries: left,
+                    time: end.checked_duration_since(Instant::now())?,
+                    ..limits
+                },
+                cancel,
+                &mut |_| {},
+                Some(self),
+            )
+            .ok()?;
+            if !report.complete_within_requested_scope
+                || self.failed
+                || report.regular_file_visits != self.dirs.get(&path)?.counts.files
+            {
+                return None;
+            }
+            self.verify(&self.open_scope(guard, &path).ok()?, &path)
+                .ok()?;
+            self.refreshing = None;
+            checked += report.visited;
+        }
+        let mut summary = Summary::from_scan(&ds_domain::ScanReport::default())?;
+        let mut path_bytes = 0;
+        let mut logical = 0u64;
+        for dir in self.dirs.values() {
+            let c = &dir.counts;
+            summary.visited += c.files + 1;
+            summary.regular_file_visits += c.files;
+            summary.unmatched_regular_file_visits += c.unknown;
+            summary.unique_candidates += c.files - c.unknown;
+            path_bytes += c.path_bytes;
+            logical = logical.checked_add(c.logical)?;
+        }
+        (summary.valid()
+            && summary.visited <= limits.entries
+            && path_bytes <= linux::PATH_BUDGET
+            && logical <= limits.logical_bytes)
+            .then_some((summary, checked))
     }
     fn pending(&mut self) -> io::Result<Batch> {
         let mut batch = Batch::default();
@@ -112,6 +265,7 @@ impl Subscriptions {
         Ok(Batch {
             dirty: true,
             overflow: true,
+            ..Batch::default()
         })
     }
 }
@@ -119,6 +273,8 @@ impl Subscriptions {
 #[derive(Serialize)]
 pub struct Update {
     pub pass: u32,
+    pub selective: bool,
+    pub entries_checked: u64,
     pub directories: usize,
     pub overflow_or_saturation: bool,
     pub changed_during_scan: bool,
@@ -144,8 +300,8 @@ fn unchanged(guard: &OfflineGuard, path: &Path, root: &File) -> io::Result<()> {
 }
 
 /// At most one explicit directory, one minute and sixteen bounded passes.
-/// Rebuild the subscriptions before enumerating each directory. Fresh full
-/// reconciliation on every dirty batch covers missed children and renames.
+/// Reuse clean directories only after complete traversal. Structural
+/// changes, unknown descriptors or lost notifications force a full pass.
 pub fn follow(
     guard: &OfflineGuard,
     dir: &Path,
@@ -163,6 +319,8 @@ pub fn follow(
     let end = Instant::now() + Duration::from_secs(u64::from(seconds));
     let mut dirty = Batch::default();
     let mut partial = false;
+    let mut watches = Subscriptions::new(&root, &path)?;
+    let mut reusable = false;
     for pass in 1..=MAX_PASSES {
         if cancel.load(Ordering::Relaxed) {
             return Ok(End::Cancelled);
@@ -172,27 +330,49 @@ pub fn follow(
         if time.is_zero() {
             return Ok(End::Unstable);
         }
-        let mut watches = Subscriptions::new(&root)?;
-        let report = linux::traverse(
-            guard,
-            std::slice::from_ref(&path),
-            true,
-            Limits {
-                time,
-                ..Default::default()
-            },
-            cancel,
-            &mut |_| {},
-            Some(&mut watches),
-        )
-        .map_err(|_| io::ErrorKind::PermissionDenied)?;
+        let refreshed = if reusable {
+            watches.refresh(guard, &dirty, end, cancel)
+        } else {
+            None
+        };
+        let selective = refreshed.is_some();
+        let (coverage, entries_checked) = if let Some(values) = refreshed {
+            values
+        } else {
+            if pass > 1 {
+                watches = Subscriptions::new(&root, &path)?;
+            }
+            let time = end.saturating_duration_since(Instant::now());
+            if time.is_zero() {
+                return Ok(End::Unstable);
+            }
+            let report = linux::traverse(
+                guard,
+                std::slice::from_ref(&path),
+                true,
+                Limits {
+                    time,
+                    ..Default::default()
+                },
+                cancel,
+                &mut |_| {},
+                Some(&mut watches),
+            )
+            .map_err(|_| io::ErrorKind::PermissionDenied)?;
+            (
+                Summary::from_scan(&report).ok_or(io::ErrorKind::InvalidData)?,
+                report.visited,
+            )
+        };
         unchanged(guard, &path, &root)?;
-        let coverage = Summary::from_scan(&report).ok_or(io::ErrorKind::InvalidData)?;
+        reusable = coverage.complete_within_requested_scope;
         partial |= !coverage.complete_within_requested_scope;
         let pending = watches.pending()?;
         emit(Update {
             pass,
-            directories: watches.count,
+            directories: watches.dirs.len(),
+            selective,
+            entries_checked,
             overflow_or_saturation: dirty.overflow,
             changed_during_scan: pending.dirty,
             coverage,
@@ -200,7 +380,7 @@ pub fn follow(
         if cancel.load(Ordering::Relaxed) {
             return Ok(End::Cancelled);
         }
-        if watches.count == 0 {
+        if watches.dirs.is_empty() {
             return Ok(End::Partial);
         }
         dirty = pending;
@@ -214,6 +394,8 @@ pub fn follow(
             let batch = watches.pending()?;
             dirty.dirty |= batch.dirty;
             dirty.overflow |= batch.overflow;
+            dirty.rebuild |= batch.rebuild;
+            dirty.changed.extend(batch.changed);
             if Instant::now() >= end {
                 return Ok(if dirty.dirty {
                     End::Unstable
