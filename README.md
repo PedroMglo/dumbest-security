@@ -16,10 +16,11 @@ target/debug/dumbest-security demo identity occ.copy
 target/debug/dumbest-security demo plan asset.a rotate
 target/debug/dumbest-security demo impact asset.a
 target/debug/dumbest-security demo lineage v.a2 --as-of 2026-01-01T12:00:00Z
+target/debug/dumbest-security demo timeline asset.a 2025-12-31T00:00:00Z 2026-01-02T00:00:00Z
 target/debug/dumbest-security demo review 2026-01-01T12:00:00Z
 ```
 
-The embedded graph records an inferred consumer of a rotated version and reuse across two distinct assets. Impact from `asset.a` reaches `workload.demo` without a confirmed path. Reuse alone does not propagate impact to `v.b1`. Historical lineage filters assertions and omits untimed structure.
+The embedded graph records an inferred consumer of the newer version and reuse across two distinct assets. Impact from `asset.a` reaches `workload.demo` without a confirmed path. Reuse alone does not propagate impact to `v.b1`. Historical lineage filters assertions and omits untimed structure. Timeline reports changes within one snapshot. Add `--known-at 2025-12-31T23:59:59Z` to the timeline example to exclude evidence observed in 2026.
 
 ## Scan to SQLite
 
