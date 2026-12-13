@@ -8,6 +8,7 @@ cargo check --workspace --offline --locked --all-targets
 cargo test --workspace --offline --locked
 cargo clippy --workspace --offline --locked --all-targets -- -D warnings
 cargo bench --offline --locked -p ds-discovery --bench inventory
+cargo bench --offline --locked -p ds-discovery --bench formats
 ```
 
 ## Parity with the retired Python preview
