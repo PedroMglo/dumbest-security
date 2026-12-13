@@ -174,14 +174,15 @@ fn walk(graph:&ValidatedGraph,root:&str,mut adj:Adjacency,limits:Limits,includes
     'search: while let Some((id,strong,depth)) = queue.pop_front() {
         let Some(arcs) = adj.get(&id) else { continue; };
         for arc in arcs {
+            // Count every examined arc, including boundary checks.
+            if steps >= limits.steps { truncated = true; break 'search; }
+            steps += 1;
             let next_strong = strong && arc.confirmed;
             let state = (arc.to.clone(),next_strong);
             if depth >= limits.depth {
                 if !visited.contains(&state) { truncated = true; }
                 continue;
             }
-            if steps >= limits.steps { truncated = true; break 'search; }
-            steps += 1;
             if !reached.contains_key(&arc.to) && reached.len() >= limits.nodes {
                 truncated = true;
                 continue;
@@ -232,6 +233,20 @@ mod tests {
         assert!(r.reached.iter().any(|x|x.id=="v.leaf"&&x.confirmed_path_found));
         let old=neighborhood(&g,"v.a1",Direction::Both,Some("2025-12-31T23:00:00Z"),Limits::default()).unwrap();
         assert!(old.reached.is_empty());
+    }
+
+    #[test]
+    fn historical_query_excludes_expired_assertions_and_labels_coverage() {
+        let mut raw = fixture().graph().clone();
+        let edge=raw.relationships.iter_mut().find(|r|r.id=="rel.4").unwrap();
+        edge.valid_from=Some("2026-01-01T00:00:00Z".into());
+        edge.valid_to=Some("2026-01-02T00:00:00Z".into());
+        let g=validate(raw,"domain.synthetic",ValidationMode::Synthetic).unwrap();
+        let before=neighborhood(&g,"v.a2",Direction::Outgoing,Some("2026-01-01T12:00:00Z"),Limits::default()).unwrap();
+        assert!(before.reached.iter().any(|x|x.id=="workload.demo"));
+        assert!(!before.includes_unversioned_structure);
+        let after=neighborhood(&g,"v.a2",Direction::Outgoing,Some("2026-01-02T00:00:00Z"),Limits::default()).unwrap();
+        assert!(!after.reached.iter().any(|x|x.id=="workload.demo"));
     }
 
     #[test]

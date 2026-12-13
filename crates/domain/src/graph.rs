@@ -290,6 +290,17 @@ fn evidence_valid(r: &Relationship, methods: &[Method], mode: ValidationMode) ->
     }
 }
 
+struct SizeBudget(usize);
+impl std::io::Write for SizeBudget {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.checked_add(data.len())
+            .filter(|n| *n <= MAX_GRAPH_BYTES)
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+}
+
 pub fn validate(mut graph: Graph, domain: &str, mode: ValidationMode) -> Result<ValidatedGraph, GraphError> {
     if graph.schema_version != 1 { return Err(GraphError::UnsupportedVersion); }
     check_id(domain)?;
@@ -297,6 +308,9 @@ pub fn validate(mut graph: Graph, domain: &str, mode: ValidationMode) -> Result<
         || graph.observations.len() > MAX_RECORDS || graph.relationships.len() > MAX_RECORDS {
         return Err(GraphError::Limit);
     }
+    // Applies to programmatically constructed graphs as well as decoded
+    // input. Count the canonical JSON representation without retaining it.
+    serde_json::to_writer(SizeBudget(0), &graph).map_err(|_| GraphError::Limit)?;
     let mut ids = BTreeSet::new();
     let mut register = |id: &str| {
         check_id(id)?;
@@ -435,6 +449,26 @@ mod tests {
         let mut g = raw();
         g.relationships[0].to_id = "missing".into();
         assert_eq!(check(g).err(),Some(GraphError::UnknownReference));
+    }
+
+    #[test]
+    fn rejects_duplicate_ordinals_and_invalid_intervals() {
+        let mut g = raw();
+        if let Node::Version{ordinal,..} = &mut g.nodes[7] { *ordinal = 1; }
+        assert_eq!(check(g).err(),Some(GraphError::DuplicateVersion));
+        let mut g = raw();
+        g.relationships[0].valid_from = Some("2026-01-02T00:00:00Z".into());
+        g.relationships[0].valid_to = Some("2026-01-01T00:00:00Z".into());
+        assert_eq!(check(g).err(),Some(GraphError::InvalidTime));
+    }
+
+    #[test]
+    fn programmatic_transport_limit_applies() {
+        let mut g = raw();
+        if let Node::Asset{asset_type,..} = &mut g.nodes[2] {
+            *asset_type = "x".repeat(MAX_GRAPH_BYTES);
+        }
+        assert_eq!(check(g).err(),Some(GraphError::Limit));
     }
 
     #[test]
