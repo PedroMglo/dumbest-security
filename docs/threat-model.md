@@ -2,6 +2,8 @@
 
 Status: initial design, not an audited implementation. [Mandatory offline policy](offline-policy.md) supersedes network-capable designs. Applies to a public repository and locally executed software.
 
+ADR-007 adds a separate, optional PostgreSQL persistence trust boundary. Discovery workers retain zero network capability. Only sanitized typed metadata crosses the persistence port; same-host Unix socket first. Private TCP disabled until explicitly approved and confined. Database role, TLS, backups, rejected destinations and no raw secrets are release gates.
+
 ## Trust boundaries and data flow
 
 User selects authorized local paths or offline provider snapshots -> read-only collector -> local metadata observation -> validation/redaction -> local catalog -> local queries; no automatic exports. File contents, unlocked vault entries and provider credentials (when supported) stay inside an isolated source adapter. Future collectors must never forward raw secret values, private keys or source excerpts. All processing remains local; no network calls, telemetry or remote providers. A separate correlation key, if introduced, must be scoped and protected independently. Equality fingerprints and catalog metadata are also sensitive.
