@@ -1,0 +1,253 @@
+#![forbid(unsafe_code)]
+//! Evidence-aware local lineage and conservative impact traversal.
+use ds_domain::graph::{timestamp, Confidence, GraphError, Node, Relation, ValidatedGraph};
+use chrono::{DateTime, FixedOffset};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction { Incoming, Outgoing, Both }
+
+#[derive(Clone, Copy, Debug)]
+pub struct Limits { pub depth: usize, pub nodes: usize, pub steps: usize }
+impl Default for Limits {
+    fn default() -> Self { Self { depth: 8, nodes: 1000, steps: 10_000 } }
+}
+impl Limits {
+    fn valid(self) -> bool {
+        self.depth <= 32 && (1..=20_000).contains(&self.nodes)
+            && (1..=200_000).contains(&self.steps)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryError { UnknownRoot, InvalidLimits, InvalidTime }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Structural { AssetVersion, VersionOccurrence, SourceOccurrence }
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Link {
+    Structure { relation: Structural, from_id: String, to_id: String },
+    Assertion { relationship_id: String },
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Reached {
+    pub id: String,
+    pub min_hops: usize,
+    /// True only when a fully confirmed/structural path was found; not proof
+    /// that a change causes downtime, or that other paths do not exist.
+    pub confirmed_path_found: bool,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct QueryResult {
+    pub root: String,
+    pub reached: Vec<Reached>,
+    pub links: Vec<Link>,
+    pub truncated: bool,
+    pub incomplete_source_coverage: bool,
+    /// Always true: missing evidence cannot establish safety of a change.
+    pub absence_is_not_proof: bool,
+}
+#[derive(Clone)]
+struct Arc {
+    to: String,
+    link: Link,
+    confirmed: bool,
+}
+type Adjacency = BTreeMap<String,Vec<Arc>>;
+
+fn add(adj: &mut Adjacency, from: &str, to: &str, link: Link, confirmed: bool) {
+    adj.entry(from.to_owned()).or_default().push(Arc { to:to.to_owned(),link,confirmed });
+}
+fn visible(
+    observed: &str,
+    from: Option<&str>,
+    to: Option<&str>,
+    as_of: Option<&DateTime<FixedOffset>>,
+) -> Result<bool,GraphError> {
+    let Some(t) = as_of else { return Ok(true); };
+    if timestamp(observed)? > *t { return Ok(false); }
+    let lo = from.map(timestamp).transpose()?;
+    let hi = to.map(timestamp).transpose()?;
+    Ok(lo.as_ref().is_none_or(|a| a <= t) && hi.as_ref().is_none_or(|b| t < b))
+}
+fn structural_links(graph: &ValidatedGraph) -> Vec<(String,String,Structural)> {
+    let mut out = Vec::new();
+    for n in &graph.graph().nodes {
+        match n {
+            Node::Version{id,asset_id,..} => out.push((asset_id.clone(),id.clone(),Structural::AssetVersion)),
+            Node::Occurrence{id,source_id,version_id,..} => {
+                out.push((source_id.clone(),id.clone(),Structural::SourceOccurrence));
+                if let Some(v) = version_id { out.push((v.clone(),id.clone(),Structural::VersionOccurrence)); }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+fn assertion_link(id: &str) -> Link { Link::Assertion { relationship_id:id.to_owned() } }
+
+/// The as-of option filters assertions using observed_at and half-open validity
+/// intervals. V1 nodes/structural references lack observation timestamps, so
+/// historical queries deliberately omit implicit structural links. They do
+/// not constitute complete reconstructed historical snapshots.
+pub fn neighborhood(
+    graph: &ValidatedGraph, root: &str, direction: Direction,
+    as_of: Option<&str>, limits: Limits,
+) -> Result<QueryResult, QueryError> {
+    let t = as_of.map(timestamp).transpose().map_err(|_|QueryError::InvalidTime)?;
+    let mut adj = Adjacency::new();
+    let mut connect = |from:&str,to:&str,link:Link,confirmed:bool| {
+        if matches!(direction,Direction::Outgoing|Direction::Both) {
+            add(&mut adj,from,to,link.clone(),confirmed);
+        }
+        if matches!(direction,Direction::Incoming|Direction::Both) {
+            add(&mut adj,to,from,link,confirmed);
+        }
+    };
+    if t.is_none() {
+        for (from,to,relation) in structural_links(graph) {
+            connect(&from,&to,Link::Structure{relation,from_id:from.clone(),to_id:to.clone()},true);
+        }
+    }
+    for r in &graph.graph().relationships {
+        if visible(&r.observed_at,r.valid_from.as_deref(),r.valid_to.as_deref(),t.as_ref())
+            .map_err(|_|QueryError::InvalidTime)? {
+            connect(&r.from_id,&r.to_id,assertion_link(&r.id),r.confidence==Confidence::Confirmed);
+        }
+    }
+    walk(graph,root,adj,limits)
+}
+
+/// Read-only potential impact, not a remediation executor. The direction is
+/// dependency -> dependent, not necessarily the direction stored in the graph.
+/// Reuse, rotation, copying and storage-location proximity do not by themselves
+/// imply a causal dependency. Observed file access yields possible impact only.
+pub fn impact(graph: &ValidatedGraph, root: &str, limits: Limits) -> Result<QueryResult,QueryError> {
+    use Relation as R;
+    let mut adj = Adjacency::new();
+    for (from,to,relation) in structural_links(graph) {
+        add(&mut adj,&from,&to,Link::Structure{relation,from_id:from.clone(),to_id:to.clone()},true);
+    }
+    for r in &graph.graph().relationships {
+        let (from,to,confirmed) = match r.relation {
+            R::ConsumedBy => (&r.from_id,&r.to_id,r.confidence==Confidence::Confirmed),
+            R::References | R::DependsOn | R::SignedBy =>
+                (&r.to_id,&r.from_id,r.confidence==Confidence::Confirmed),
+            R::AccessedBy => (&r.from_id,&r.to_id,false),
+            // These have no intrinsic impact propagation semantics in v1.
+            _ => continue,
+        };
+        add(&mut adj,from,to,assertion_link(&r.id),confirmed);
+    }
+    walk(graph,root,adj,limits)
+}
+
+fn walk(graph:&ValidatedGraph,root:&str,mut adj:Adjacency,limits:Limits)
+    -> Result<QueryResult,QueryError> {
+    if !limits.valid() { return Err(QueryError::InvalidLimits); }
+    if graph.node(root).is_none() { return Err(QueryError::UnknownRoot); }
+    for list in adj.values_mut() {
+        list.sort_by(|a,b| (&a.to,&a.link).cmp(&(&b.to,&b.link)));
+    }
+    // Explore each (node, confirmed-path flag) state independently; an
+    // inferred path must not suppress a later confirmed path. BFS keeps the
+    // first visit to a state at its minimum distance and terminates on cycles.
+    let mut visited = BTreeSet::new();
+    let mut reached = BTreeMap::<String,Reached>::new();
+    let mut links = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    visited.insert((root.to_owned(),true));
+    reached.insert(root.to_owned(),Reached{id:root.to_owned(),min_hops:0,confirmed_path_found:true});
+    queue.push_back((root.to_owned(),true,0usize));
+    let mut steps = 0usize;
+    let mut truncated = false;
+    'search: while let Some((id,strong,depth)) = queue.pop_front() {
+        let Some(arcs) = adj.get(&id) else { continue; };
+        for arc in arcs {
+            let next_strong = strong && arc.confirmed;
+            let state = (arc.to.clone(),next_strong);
+            if depth >= limits.depth {
+                if !visited.contains(&state) { truncated = true; }
+                continue;
+            }
+            if steps >= limits.steps { truncated = true; break 'search; }
+            steps += 1;
+            if !reached.contains_key(&arc.to) && reached.len() >= limits.nodes {
+                truncated = true;
+                continue;
+            }
+            links.insert(arc.link.clone());
+            let item = reached.entry(arc.to.clone()).or_insert_with(|| Reached{
+                id:arc.to.clone(),min_hops:depth+1,confirmed_path_found:false,
+            });
+            item.min_hops = item.min_hops.min(depth+1);
+            item.confirmed_path_found |= next_strong;
+            if visited.insert(state) {
+                queue.push_back((arc.to.clone(),next_strong,depth+1));
+            }
+        }
+    }
+    reached.remove(root);
+    Ok(QueryResult {
+        root:root.to_owned(),reached:reached.into_values().collect(),links:links.into_iter().collect(),
+        truncated,incomplete_source_coverage:graph.has_incomplete_coverage(),
+        absence_is_not_proof:true,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ds_domain::graph::{decode,ValidationMode,validate,Observation,Relationship,Method};
+    const FIXTURE:&[u8]=include_bytes!("../../../fixtures/graph-v1.json");
+    fn fixture()->ValidatedGraph { decode(FIXTURE,"domain.synthetic",ValidationMode::Synthetic).unwrap() }
+
+    #[test]
+    fn impact_does_not_conflate_reused_passwords_or_rotation() {
+        let g=fixture();
+        let r=impact(&g,"asset.a",Limits::default()).unwrap();
+        let demo=r.reached.iter().find(|x|x.id=="workload.demo").unwrap();
+        assert!(!demo.confirmed_path_found);
+        assert!(!r.reached.iter().any(|x|x.id=="asset.b"||x.id=="v.b1"));
+        assert!(r.incomplete_source_coverage&&r.absence_is_not_proof);
+        let old=impact(&g,"v.a1",Limits::default()).unwrap();
+        assert!(!old.reached.iter().any(|x|x.id=="v.a2"||x.id=="workload.demo"));
+    }
+
+    #[test]
+    fn reverse_trust_and_temporal_filter() {
+        let g=fixture();
+        let r=impact(&g,"v.ca",Limits::default()).unwrap();
+        assert!(r.reached.iter().any(|x|x.id=="v.leaf"&&x.confirmed_path_found));
+        let old=neighborhood(&g,"v.a1",Direction::Both,Some("2025-12-31T23:00:00Z"),Limits::default()).unwrap();
+        assert!(old.reached.is_empty());
+    }
+
+    #[test]
+    fn bounded_cycles_and_alternative_confidence_paths() {
+        let mut graph=fixture().graph().clone();
+        for (i,from,to,confidence) in [
+            (0,"workload.demo","v.a1",Confidence::Inferred),
+            (1,"workload.demo","v.a2",Confidence::Confirmed),
+            (2,"v.a2","workload.demo",Confidence::Confirmed),
+        ] {
+            let oid=format!("obs.extra{i}");
+            graph.observations.push(Observation{id:oid.clone(),scan_run_id:"run.synthetic".into(),
+                observed_at:"2026-01-01T00:00:00Z".into(),method:Method::SyntheticTest,
+                subject_id:from.into(),rule_id:"fixture.v1".into()});
+            graph.relationships.push(Relationship{id:format!("rel.extra{i}"),from_id:from.into(),
+                to_id:to.into(),relation:Relation::DependsOn,confidence,observation_ids:vec![oid],
+                observed_at:"2026-01-01T00:00:00Z".into(),valid_from:None,valid_to:None});
+        }
+        let g=validate(graph,"domain.synthetic",ValidationMode::Synthetic).unwrap();
+        let r=impact(&g,"asset.a",Limits::default()).unwrap();
+        assert!(r.reached.iter().any(|x|x.id=="workload.demo"&&x.confirmed_path_found));
+        assert!(!r.truncated);
+        let limited=impact(&g,"asset.a",Limits{depth:0,nodes:1,steps:1}).unwrap();
+        assert!(limited.truncated&&limited.reached.is_empty());
+    }
+}

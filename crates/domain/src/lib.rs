@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 //! First-party typed, sanitized candidate inventory; no secret values.
+pub mod graph;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

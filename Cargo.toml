@@ -5,6 +5,7 @@ members = [
     "crates/isolation",
     "crates/discovery",
     "crates/storage",
+    "crates/lineage",
     "crates/cli",
 ]
 
@@ -19,9 +20,12 @@ ds-domain = { path = "crates/domain" }
 ds-isolation = { path = "crates/isolation" }
 ds-discovery = { path = "crates/discovery" }
 ds-storage = { path = "crates/storage" }
+ds-lineage = { path = "crates/lineage" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Parsing RFC3339 only; no clock, OS timezone or networking features.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 rusqlite = { version = "0.32", default-features = false }
 
 [workspace.lints.rust]
