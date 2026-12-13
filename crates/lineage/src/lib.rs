@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Evidence-aware local lineage and conservative impact traversal.
 pub mod catalog;
+pub mod references;
 
 use ds_domain::graph::{timestamp, Confidence, GraphError, Node, Relation, ValidatedGraph};
 use chrono::{DateTime, FixedOffset};

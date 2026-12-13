@@ -6,6 +6,7 @@ members = [
     "crates/discovery",
     "crates/storage",
     "crates/lineage",
+    "crates/governance",
     "crates/cli",
 ]
 
@@ -21,6 +22,7 @@ ds-isolation = { path = "crates/isolation" }
 ds-discovery = { path = "crates/discovery" }
 ds-storage = { path = "crates/storage" }
 ds-lineage = { path = "crates/lineage" }
+ds-governance = { path = "crates/governance" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

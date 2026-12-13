@@ -25,3 +25,5 @@ The proposed native CLI accepts explicit file/directory targets and a plan, for 
 - [Roadmap](https://github.com/PedroMglo/dumbest-security/issues)
 
 Use only synthetic fixtures in development and tests. No hosted CI or dependency download. Never publish real security metadata or scan results.
+
+See [reference resolution and governance](docs/reference-governance.md) for the draft pure Rust rules; no real configuration parsing or automated remediation is enabled.
