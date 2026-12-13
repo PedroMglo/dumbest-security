@@ -2,7 +2,7 @@
 
 Status: initial design, not an audited implementation. [Mandatory offline policy](offline-policy.md) supersedes network-capable designs. Applies to a public repository and locally executed software.
 
-ADR-007 adds a separate, optional PostgreSQL persistence trust boundary. Discovery workers retain zero network capability. Only sanitized typed metadata crosses the persistence port; same-host Unix socket first. Private TCP disabled until explicitly approved and confined. Database role, TLS, backups, rejected destinations and no raw secrets are release gates.
+ADR-007 adds a separate, optional PostgreSQL persistence trust boundary. Discovery workers retain zero network capability. Only sanitized typed metadata crosses the persistence port; same-host Unix socket or explicitly authorized private LAN/VPN/overlay endpoint (including Tailscale). Private TCP remains disabled until destination and route confinement are tested. Private address ranges alone do not prove trust; external database connectivity is unsupported. VPN/firewall/relay administration belongs to the operator. Database role, TLS, backups, rejected destinations and no raw secrets are release gates.
 
 ## Trust boundaries and data flow
 

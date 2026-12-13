@@ -36,7 +36,7 @@ Use versioned, explicit capability contracts. Built-in adapters first; optional 
 
 ## ADR-003: storage
 
-Embedded SQLite by default, native PostgreSQL alternative via shared storage port, separate migrations and conformance tests. PostgreSQL isolated from discovery; same-host Unix socket first, private TCP only after explicit approval and confinement validation. No automatic cross-host sync. Relational edges and bounded recursive queries first; graph DB/event broker only after benchmarks. Catalog not on any workload's critical path.
+Embedded SQLite by default, native PostgreSQL alternative via shared storage port, separate migrations and conformance tests. PostgreSQL isolated from discovery; same-host Unix socket or explicitly configured private LAN/VPN/overlay (including Tailscale), with private TCP enabled only after confinement validation. Public/external connectivity and VPN administration are out of scope. No automatic cross-host sync. Relational edges and bounded recursive queries first; graph DB/event broker only after benchmarks. Catalog not on any workload's critical path.
 
 ## ADR-004: licensing
 

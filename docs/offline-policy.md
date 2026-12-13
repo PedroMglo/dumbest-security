@@ -2,7 +2,7 @@
 
 Status: accepted owner requirement, 2026-12-13. Supersedes any earlier language permitting network communication, hosted CI, APIs or automatic distribution.
 
-ADR-007 (rust-storage-architecture.md) supersedes the blanket database prohibition only for the isolated, explicitly configured PostgreSQL storage adapter. Discovery remains strictly offline. Same-host Unix socket first; private TCP disabled pending explicit approval and tested confinement.
+ADR-007 (rust-storage-architecture.md) supersedes the blanket database prohibition only for the isolated, explicitly configured PostgreSQL storage adapter. Discovery remains strictly offline. Same-host Unix socket or explicitly configured trusted private LAN/VPN/overlay (including Tailscale) is authorized for storage only. Private TCP implementation remains gated on validated confinement. Public/external database connectivity and network administration are out of scope.
 
 ## Invariants
 
