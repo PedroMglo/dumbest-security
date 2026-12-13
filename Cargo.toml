@@ -4,6 +4,7 @@ members = [
     "crates/domain",
     "crates/isolation",
     "crates/discovery",
+    "crates/pki",
     "crates/storage",
     "crates/lineage",
     "crates/governance",

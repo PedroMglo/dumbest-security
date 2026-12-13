@@ -1,0 +1,23 @@
+[package]
+name = "ds-pki"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ds-isolation.workspace = true
+x509-parser = { version = "0.18", default-features = false, features = ["verify"] }
+serde.workspace = true
+data-encoding = "2"
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring","crypto"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "certificates"
+harness = false

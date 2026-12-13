@@ -52,6 +52,7 @@ Only the filename supplies evidence. The expected result is a structured configu
 - [Local SDK, change reviews and desktop widget](docs/local-queries.md)
 - [Validation results, dependencies and pending local work](docs/validation.md)
 - [File profiles and format experiments](docs/file-profiles.md)
+- [Sealed public certificate and CSR tests](docs/pki.md)
 - [Rust and persistence ADR-007](docs/rust-storage-architecture.md)
 - [Offline policy ADR-006](docs/offline-policy.md)
 - [Architecture and reuse](docs/architecture.md)
