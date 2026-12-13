@@ -1178,3 +1178,76 @@ fn guarded_snapshot_reader_handles_maximum_graph_and_rejects_overflow() {
         assert_eq!(out.stderr, b"{\"error\":\"query_failed\"}\n");
     }
 }
+
+#[test]
+fn overview_summarizes_one_snapshot_with_closed_labels() {
+    use std::{io::Write, os::unix::fs::DirBuilderExt, process::Stdio};
+    let demo = query(&["demo", "overview"]);
+    assert_eq!(demo["synthetic"], true);
+    let g = &demo["result"];
+    assert_eq!(g["inventory"]["versions"], 5);
+    assert_eq!(g["inventory"]["assets"], 4);
+    assert_eq!(g["inventory"]["occurrences_without_version"], 0);
+    assert_eq!(
+        g["relationships"],
+        serde_json::json!({"confirmed":3,"declared":5,"inferred":1,"unknown":0})
+    );
+    assert_eq!(g["runs"]["partial"], 1);
+    assert_eq!(g["incomplete_source_coverage"], true);
+    assert!(!demo.to_string().contains("asset.a"));
+    assert!(!cli(&["demo", "overview", "extra"]).status.success());
+    let f = Fixture::new();
+    let keys = f.keys();
+    let dir = f.0.join("db");
+    let root = f.0.join("scope");
+    for d in [&dir, &root] {
+        fs::DirBuilder::new().mode(0o700).create(d).unwrap();
+    }
+    for name in ["CANARY.json", "CANARY.env", "also.env", "other.unknown"] {
+        fs::write(root.join(name), b"").unwrap();
+    }
+    let (db, key, domain) = (
+        dir.to_str().unwrap(),
+        keys.to_str().unwrap(),
+        "domain.synthetic",
+    );
+    assert!(
+        run(&["--summary", "--save", db, key, domain, "first"], &[&root])
+            .status
+            .success()
+    );
+    let stored = query(&["overview", db, key, domain, "first"]);
+    assert_eq!(
+        stored["result"]["filename_profiles"],
+        serde_json::json!({"dotenv":2,"structured-config":1})
+    );
+    assert_eq!(
+        stored["result"]["inventory"]["occurrences_without_version"],
+        3
+    );
+    assert_eq!(stored["result"]["runs"]["complete"], 1);
+    for marker in [
+        "CANARY",
+        "domain.synthetic",
+        "occ.",
+        "path_hex",
+        "size_bytes",
+        "location_tag",
+    ] {
+        assert!(!stored.to_string().contains(marker));
+    }
+    let wire = cli(&["snapshot", db, key, domain, "first"]);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_dumbest-security"))
+        .args(["from-snapshot", "overview"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    cmd.stdin.take().unwrap().write_all(&wire.stdout).unwrap();
+    let other = cmd.wait_with_output().unwrap();
+    assert!(other.status.success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&other.stdout).unwrap(),
+        stored
+    );
+}

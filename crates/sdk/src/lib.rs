@@ -2,6 +2,7 @@
 //! Local, borrowed, read-only view over exactly one pre-authorized snapshot.
 //! No path, storage handle, plugin, external transport or command capability.
 pub use ds_domain::graph::NodeKind;
+pub mod overview;
 use ds_domain::graph::{Observation, ScanRun, ValidatedGraph, ValidationMode};
 pub use ds_governance::Review;
 use ds_isolation::OfflineGuard;
@@ -10,13 +11,16 @@ pub use ds_lineage::{
     plan::{Assessment, Change},
     Direction, Limits, QueryResult,
 };
+use overview::Overview;
 use serde::Serialize;
+use std::sync::OnceLock;
 
 pub const CONTRACT_VERSION: u32 = 1;
 pub struct Session<'a> {
     _guard: &'a OfflineGuard,
     graph: &'a ValidatedGraph,
     traversal: ds_lineage::Traversal<'a>,
+    overview: OnceLock<Overview>,
 }
 #[derive(Serialize)]
 pub struct Catalog<'a> {
@@ -43,6 +47,7 @@ impl<'a> Session<'a> {
             _guard: guard,
             graph,
             traversal: ds_lineage::Traversal::new(graph),
+            overview: OnceLock::new(),
         })
     }
     fn response<T>(&self, result: T) -> Response<T> {
@@ -96,6 +101,12 @@ impl<'a> Session<'a> {
     }
     pub fn identity(&self, id: &str) -> Option<Response<ds_lineage::identity::Membership<'a>>> {
         Some(self.response(ds_lineage::identity::inspect(self.graph, id)?))
+    }
+    pub fn overview(&self) -> Response<&Overview> {
+        self.response(
+            self.overview
+                .get_or_init(|| Overview::summarize(self.graph)),
+        )
     }
     pub fn coverage(&self) -> Response<&'a [ScanRun]> {
         self.response(&self.graph.graph().scan_runs)

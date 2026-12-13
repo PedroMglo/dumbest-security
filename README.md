@@ -10,6 +10,7 @@ Start from an unprivileged account, trusted checkout and [pre-provisioned toolch
 cargo build --workspace --offline --locked
 target/debug/dumbest-security --help
 target/debug/dumbest-security profiles
+target/debug/dumbest-security demo overview
 target/debug/dumbest-security demo catalog
 target/debug/dumbest-security demo find asset.
 target/debug/dumbest-security demo identity occ.copy
@@ -31,6 +32,7 @@ key_dir="$(mktemp -d "$PWD/target/keys.XXXXXXXX")"
 target/debug/dumbest-security init-key "$key_dir"
 catalog_dir="$(mktemp -d "$PWD/target/catalog.XXXXXXXX")"
 target/debug/dumbest-security scan --summary --save "$catalog_dir" "$key_dir" domain.lab run1 fixtures/graph-v1.json
+target/debug/dumbest-security overview "$catalog_dir" "$key_dir" domain.lab run1
 target/debug/dumbest-security catalog "$catalog_dir" "$key_dir" domain.lab run1
 target/debug/dumbest-security lineage "$catalog_dir" "$key_dir" domain.lab run1 occ.00000
 target/debug/dumbest-security impact "$catalog_dir" "$key_dir" domain.lab run1 source.scan
@@ -42,6 +44,7 @@ target/debug/dumbest-security verify "$catalog_dir" "$key_dir" domain.lab
 Only the filename supplies evidence. The expected result is a structured configuration candidate with an unknown version. The embedded demo and scanned catalog have separate evidence modes. Use a new run ID for each scan. Catalog pages accept an optional exclusive `after_id` cursor.
 
 - `scan --summary` omits paths and filenames. Plain `scan` and `scan --plan` include reversible path bytes in hexadecimal. Treat stdout as sensitive. Plans only check lexical and mount policy.
+- `--max-candidates N` limits the number of distinct routed paths. Saving or emitting a projection sets a ceiling of 19,999. Exceeding it returns a partial result. To compare two saved scans use [reconcile and the review filters](docs/catalog.md#reconcile-recorded-locations).
 - `--max-bytes N` limits the cumulative logical file sizes considered for routing, including hard links and unknown files. The boundary visit is counted and skipped with partial coverage if it would exceed the limit. No file contents are read. Optional `--progress` writes counts to stderr every 256 visits and when traversal finishes. The exit code reports whether saving also succeeded.
 - Scan exit status 0 indicates complete metadata coverage within the requested scope. Status 2 indicates partial coverage, including skipped entries or cooperative cancellation. Status 1 indicates refusal or failure. A partial scan can be saved with its coverage flag.
 - SQLite is the default catalog. Without `--save` the scanner writes no catalog. A saved graph contains opaque occurrence IDs, profile rules and run times. See [encrypted storage and backups](docs/catalog.md) and [validation limits](docs/validation.md). A separate [PostgreSQL process](docs/postgres.md) supports synthetic coverage and bounded filename projections over an explicitly selected local Unix socket.

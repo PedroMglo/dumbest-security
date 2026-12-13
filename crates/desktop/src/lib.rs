@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 //! Native catalog widget with bundled fonts. No windowing, clipboard,
 //! navigation, persistence, file loading or external resource integration.
+mod overview;
 use ds_sdk::{Direction, Filter, Limits, NodeKind, Session};
 use egui::{Color32, RichText};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
+    Overview,
     Lineage,
     Impact,
     Review,
@@ -32,7 +34,7 @@ impl<'a> Explorer<'a> {
             after: None,
             kind: None,
             selected: None,
-            view: View::Lineage,
+            view: View::Overview,
             at: String::new(),
             review: None,
             review_at: String::new(),
@@ -57,6 +59,9 @@ impl<'a> Explorer<'a> {
             return false;
         }
         self.selected = Some(id.to_owned());
+        if self.view == View::Overview {
+            self.view = View::Lineage;
+        }
         true
     }
 
@@ -220,6 +225,9 @@ impl<'a> Explorer<'a> {
                             .clicked()
                         {
                             self.selected = Some(n.id.clone());
+                            if matches!(self.view, View::Overview | View::Review) {
+                                self.view = View::Lineage;
+                            }
                         }
                         ui.small(format!(
                             "{:?}  {}",
@@ -240,11 +248,26 @@ impl<'a> Explorer<'a> {
             });
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.view, View::Overview, "Overview");
                 ui.selectable_value(&mut self.view, View::Lineage, "Lineage");
                 ui.selectable_value(&mut self.view, View::Impact, "Impact");
                 ui.selectable_value(&mut self.view, View::Review, "Review");
             });
             ui.separator();
+            if self.view == View::Overview {
+                if let Some(selected) =
+                    overview::show(ui, self.session.overview().result, self.kind)
+                {
+                    self.kind = if self.kind == Some(selected) {
+                        None
+                    } else {
+                        Some(selected)
+                    };
+                    self.after = None;
+                    self.prefix.clear();
+                }
+                return;
+            }
             if self.view == View::Review {
                 self.show_review(ui);
                 return;
@@ -260,7 +283,7 @@ impl<'a> Explorer<'a> {
                 steps: 512,
             };
             let response = match self.view {
-                View::Review => return,
+                View::Review | View::Overview => return,
                 View::Impact => {
                     ui.label("Potential impact across all recorded evidence");
                     self.session.impact(id, limits)

@@ -222,6 +222,7 @@ pub fn query(
     let arg = args.next().map(|x| x.into_string()).transpose().ok()?;
     let arg = arg.as_deref();
     let result = match cmd.as_str() {
+        "overview" if arg.is_none() => json!(view.overview()),
         "catalog" | "find" => {
             let after = args.next().map(|x| x.into_string()).transpose().ok()?;
             let (id_prefix, after_id) = if cmd == "find" {

@@ -28,7 +28,7 @@ fn main() -> std::process::ExitCode {
           [--purpose unknown|service|personal|test|backup] [--requires-review true|false]
   history ABS_DIR KEY_DIR DOMAIN [AFTER_SEQUENCE]
   snapshot ABS_DIR KEY_DIR domain.synthetic RUN
-  from-snapshot catalog|identity|find|plan|timeline|lineage|impact|review [QUERY_ARGS...]
+  from-snapshot overview|catalog|identity|find|plan|timeline|lineage|impact|review [QUERY_ARGS...]
   coverage ABS_DIR KEY_DIR DOMAIN RUN
   trace ABS_DIR KEY_DIR DOMAIN RUN OCCURRENCE [AFTER_SEQUENCE]
   diff ABS_DIR KEY_DIR DOMAIN FIRST SECOND
@@ -38,6 +38,7 @@ fn main() -> std::process::ExitCode {
   copy ABS_DIR KEY_DIR DOMAIN NEW_DIR NEW_KEY_DIR
   scan [--plan | --summary | --snapshot] [--save ABS_DIR KEY_DIR DOMAIN RUN] [--no-recursive]
        [--progress] [--max-candidates N] [--max-bytes N] [--max-entries N] [--max-depth N] [--max-seconds S] [--] TARGET...
+  overview ABS_DIR KEY_DIR DOMAIN RUN
   catalog ABS_DIR KEY_DIR DOMAIN RUN [AFTER_ID]
   identity ABS_DIR KEY_DIR DOMAIN RUN OCCURRENCE
   find ABS_DIR KEY_DIR DOMAIN RUN PREFIX [AFTER_ID]
@@ -46,7 +47,7 @@ fn main() -> std::process::ExitCode {
   lineage ABS_DIR KEY_DIR DOMAIN RUN NODE [--as-of RFC3339]
   impact ABS_DIR KEY_DIR DOMAIN RUN NODE
   review ABS_DIR KEY_DIR DOMAIN RUN RFC3339
-  demo catalog|identity|find|plan|timeline|lineage|impact|review [QUERY_ARGS...]
+  demo overview|catalog|identity|find|plan|timeline|lineage|impact|review [QUERY_ARGS...]
 
 Scan and plan include sensitive reversible paths. Use scan --summary to omit them.
 Use a dedicated local directory with mode 0700. Plans cannot save snapshots.
@@ -153,10 +154,10 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         return std::process::ExitCode::SUCCESS;
     }
     if let Some(
-        command @ ("reconcile" | "timeline" | "events" | "annotate" | "reviews" | "from-snapshot"
-        | "snapshot" | "identity" | "trace" | "plan" | "find" | "catalog" | "lineage"
-        | "review" | "impact" | "demo" | "verify" | "copy" | "coverage" | "history"
-        | "diff"),
+        command @ ("overview" | "reconcile" | "timeline" | "events" | "annotate" | "reviews"
+        | "from-snapshot" | "snapshot" | "identity" | "trace" | "plan" | "find"
+        | "catalog" | "lineage" | "review" | "impact" | "demo" | "verify" | "copy"
+        | "coverage" | "history" | "diff"),
     ) = cmd.to_str()
     {
         let Ok(guard) = ds_isolation::OfflineGuard::enter() else {

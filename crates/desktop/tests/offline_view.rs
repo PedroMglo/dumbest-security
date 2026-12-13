@@ -26,7 +26,7 @@ fn main() {
         use ds_desktop::View;
         assert!(!explorer.evaluate("invalid"));
         assert!(explorer.evaluate("2026-01-02T00:00:00Z"));
-        for view in [View::Lineage, View::Impact, View::Review] {
+        for view in [View::Overview, View::Lineage, View::Impact, View::Review] {
             explorer.set_view(view);
             let output = ctx.run(
                 egui::RawInput {
