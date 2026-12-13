@@ -19,6 +19,7 @@ fn main() -> std::process::ExitCode {
             "Experimental offline metadata CLI. Synthetic inputs only.
   doctor
   profiles
+  watch SECONDS DIRECTORY
   init-key KEY_DIR
   annotate ABS_DIR KEY_DIR DOMAIN RUN OCC EVENT PRIOR OWNER PURPOSE STATE EFFECTIVE_AT
   events ABS_DIR KEY_DIR DOMAIN [AFTER_SEQUENCE]
@@ -76,6 +77,57 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
             return error("key_init_failed");
         }
         return std::process::ExitCode::SUCCESS;
+    }
+    if cmd == "watch" {
+        use ds_discovery::watch::{follow, End};
+        use std::io::Write;
+        let Some(seconds) = args.next().and_then(|n| n.to_str()?.parse().ok()) else {
+            return error("invalid_watch");
+        };
+        let Some(path) = args.next() else {
+            return error("invalid_watch");
+        };
+        if args.next().is_some() {
+            return error("invalid_watch");
+        }
+        let Ok(guard) = ds_isolation::OfflineGuard::enter() else {
+            return error("offline_guard_unavailable");
+        };
+        let Ok(cancel) = ds_isolation::cancellation_flag() else {
+            return error("cancellation_unavailable");
+        };
+        let mut output = std::io::stdout().lock();
+        let result = follow(
+            &guard,
+            std::path::Path::new(&path),
+            seconds,
+            cancel,
+            |event| {
+                writeln!(
+                    output,
+                    "{}",
+                    serde_json::json!({"schema_version":1,"update":event})
+                )?;
+                output.flush()
+            },
+        );
+        let Ok(end) = result else {
+            return error("watch_refused");
+        };
+        if writeln!(
+            output,
+            "{}",
+            serde_json::json!({"schema_version":1,"end":end})
+        )
+        .is_err()
+        {
+            return error("serialization_failed");
+        }
+        return if end == End::Elapsed {
+            std::process::ExitCode::SUCCESS
+        } else {
+            std::process::ExitCode::from(2)
+        };
     }
     if cmd == "profiles" {
         if args.next().is_some() {

@@ -30,3 +30,7 @@ harness = false
 [[bench]]
 name = "formats"
 harness = false
+
+[[test]]
+name = "watch"
+harness = false

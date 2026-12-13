@@ -8,6 +8,8 @@ use std::{
 pub mod formats;
 pub mod profiles;
 pub mod projection;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod watch;
 
 pub fn classify(name: &str) -> Option<CandidateKind> {
     profiles::classify_path(Path::new(name)).map(|p| p.kind)
@@ -104,6 +106,7 @@ mod linux {
         path_bytes: usize,
         logical_bytes: u64,
         progress: &'a mut dyn FnMut(Progress),
+        watch: Option<&'a mut watch::Subscriptions>,
     }
     impl Walker<'_> {
         fn notify(&mut self, finished: bool) {
@@ -154,7 +157,10 @@ mod linux {
                 return;
             }
             let handle = match parent {
-                None => self.guard.target(path),
+                None => match &self.watch {
+                    Some(watch) => watch.root.try_clone(),
+                    None => self.guard.target(path),
+                },
                 Some(dir) => self.guard.child(dir, path),
             };
             let file = match handle {
@@ -225,6 +231,13 @@ mod linux {
                 self.report.skip(SkipReason::DepthLimit);
                 return;
             }
+            if let Some(watch) = &mut self.watch {
+                if watch.add(&file).is_err() {
+                    self.stopped = true;
+                    self.report.skip(SkipReason::InaccessibleOrChanged);
+                    return;
+                }
+            }
             // Linux procfs descriptor anchor: the open directory remains stable
             // if its path is renamed; metadata is resolved relative to its fd.
             // openat2 rejects mount transitions below this descriptor.
@@ -267,6 +280,20 @@ mod linux {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<ScanReport, &'static str> {
+        traverse(guard, targets, recursive, limits, cancel, progress, None)
+    }
+    pub(super) fn traverse(
+        guard: &OfflineGuard,
+        targets: &[PathBuf],
+        recursive: bool,
+        limits: Limits,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(Progress),
+        watch: Option<&mut watch::Subscriptions>,
+    ) -> Result<ScanReport, &'static str> {
+        if watch.is_some() && (targets.len() != 1 || !targets[0].is_absolute()) {
+            return Err("invalid_watch");
+        }
         if targets.is_empty() || targets.len() > 1024 || !limits.valid() {
             return Err("invalid_scan_request");
         }
@@ -283,6 +310,7 @@ mod linux {
             path_bytes: 0,
             logical_bytes: 0,
             progress,
+            watch,
         };
         let mut paths = Vec::new();
         for t in targets {
@@ -299,6 +327,9 @@ mod linux {
                 break;
             }
             walker.visit(None, &path, None, 0);
+        }
+        if walker.watch.as_ref().is_some_and(|w| w.failed) {
+            return Err("watch_unavailable");
         }
         walker.report.profile_registry_version = profiles::REGISTRY_VERSION;
         walker.report.normalize();

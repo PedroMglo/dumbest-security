@@ -846,3 +846,28 @@ fn location_reviews_replay_corrections_without_promoting_carried_claims() {
     assert_eq!(events, query(&["events", to, key, "lab", "1"]));
     assert_eq!(query(&["verify", to, key, "lab"])["verified"], true);
 }
+
+#[test]
+fn bounded_idle_watch_emits_one_summary_and_no_path() {
+    let f = Fixture::new();
+    fs::write(f.0.join("SYNTHETIC-CANARY.env"), b"synthetic").unwrap();
+    let dir = f.0.to_str().unwrap();
+    let idle = cli(&["watch", "1", dir]);
+    assert!(idle.status.success());
+    let json = std::str::from_utf8(&idle.stdout).unwrap();
+    let lines: Vec<serde_json::Value> = json
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["update"]["coverage"]["unique_candidates"], 1);
+    assert_eq!(lines[1]["end"], "elapsed");
+    assert!(!json.contains("CANARY") && !json.contains("path_hex"));
+    for args in [
+        ["watch", "0", dir],
+        ["watch", "61", dir],
+        ["watch", "1", "/proc"],
+    ] {
+        assert_eq!(cli(&args).status.code(), Some(1));
+    }
+}
