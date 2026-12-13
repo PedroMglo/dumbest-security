@@ -1,6 +1,6 @@
 # Encrypted local history
 
-The experimental persistent format is version 2. New writes require SQLCipher 4, a local 0700 catalog directory and a separate local 0700 key directory. Use a protected, nonsynchronized volume. The README demo uses separate temporary directories in the checkout for synthetic tests only. Use separate protection for the key in any future deployment. The CLI rejects saved scan roots that overlap either directory by normalized path. Keep both directories outside all scan scopes, including aliases and bind mounts. Never publish either directory.
+The experimental persistent format is version 3. Encrypted version 2 catalogs open read-only. Use the existing copy command to create and verify a new version 3 catalog before appending scans or reviews. Migration is transactional on the destination. The source remains untouched. New writes require SQLCipher 4, a local 0700 catalog directory and a separate local 0700 key directory. Use a protected, nonsynchronized volume. The README demo uses separate temporary directories in the checkout for synthetic tests only. Use separate protection for the key in any future deployment. The CLI rejects saved scan roots that overlap either directory by normalized path. Keep both directories outside all scan scopes, including aliases and bind mounts. Never publish either directory.
 
 Run `init-key KEY_DIR` once for a fresh empty directory. This uses the OS random source to create a 32-byte owner-only key file exclusively. A wrong or missing key refuses access. Key bytes never appear in arguments. The application clears its Rust key buffer and raw-key statement on drop. This does not guarantee erasure of native library or OS buffers. Never enable SQL tracing. Losing the key loses the catalog. There is no plaintext fallback or in-place conversion of the earlier unsupported plaintext preview. Retain the older synthetic fixture for a new scan.
 
@@ -12,3 +12,21 @@ Run `init-key KEY_DIR` once for a fresh empty directory. This uses the OS random
 - `copy DB KEYS DOMAIN NEW_DB NEW_KEYS` makes an explicitly requested local encrypted backup or restore. Initialize the destination key separately for rotation. Use an empty, private destination and quiesce writers. The command refuses existing files, reopens and verifies the copy and leaves the source intact. Keep the previous copy until independent restore verification. Preserve failed or interrupted destinations for review. Do not remove journals by hand.
 
 No keyring or hardware binding, trusted freshness counter, automatic key rotation or remote transfer is provided. A compromised account can access its files. The isolated test cases cover wrong keys, tampering, directory and file restrictions, copy, restore, conflict and coverage. Power-loss tests on the intended filesystem remain necessary.
+
+## Location reviews and corrections
+
+Review annotations stay in the encrypted catalog and its encrypted backups. They never enter a PostgreSQL projection. Use opaque numeric IDs only. An owner is a local reference, never a username, password, URL or free-text note. The owner ID 0 means unknown. A review concerns the same path under the same normalized scan scope. It establishes no secret or file identity.
+
+Using the README example, declare a test owner and inspect the resulting page.
+
+```sh
+target/debug/dumbest-security annotate "$catalog_dir" "$key_dir" domain.lab run1 occ.00000 1 0 42 test reviewed 2026-01-02T00:00:00Z
+target/debug/dumbest-security events "$catalog_dir" "$key_dir" domain.lab
+target/debug/dumbest-security reviews "$catalog_dir" "$key_dir" domain.lab run1 2026-02-01T00:00:00Z --owner 42 --through 1
+```
+
+- After the occurrence, supply a unique positive event number, previous event number (0 for the first), owner number, purpose (unknown, service, test, personal or backup), state (pending, investigate or reviewed) and effective timestamp in RFC3339. IDs fit unsigned 32-bit integers. Timestamps must fit nonnegative signed 64-bit Unix nanoseconds.
+- A correction is another event referencing the **latest committed** event at that location. A stale predecessor or conflicting reuse of an ID is rejected. Replaying a matching event returns its original sequence. The event journal retains the anchor run, effective time and record time independently. Commit order controls replay even if the system clock changes.
+- The query time applies to declarations on a selected snapshot. It does not reconstruct historical filesystem state. At a given sequence watermark the last committed declaration already effective at the supplied time wins. A backdated correction can change earlier effective history. Use the original watermark to reproduce the earlier view. Use the returned through and next_after values as --through and --after for stable pagination. Events pages take an exclusive sequence cursor.
+- A carried declaration, unknown owner, changed size or profile, partial source coverage or unresolved state requires review. This remains true even if a different snapshot was marked reviewed. Missing paths never create deletion events. The annotation journal is append-only through the application. SQLite triggers guard updates and deletes. Integrity and foreign key checks cannot prevent replacement of the entire catalog with an older valid copy.
+- Retention is manual. No expiry, purge, automatic pruning or destructive action is implemented. Keep encrypted copies and their keys under the same access and retention controls. No in-place legacy plaintext upgrade is supported.

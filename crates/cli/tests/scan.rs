@@ -754,3 +754,95 @@ fn snapshot_transport_roundtrip_keeps_only_typed_evidence() {
         }
     }
 }
+
+#[test]
+fn location_reviews_replay_corrections_without_promoting_carried_claims() {
+    use std::os::unix::fs::DirBuilderExt;
+    let f = Fixture::new();
+    let keys = f.keys();
+    let dir = f.0.join("db");
+    let root = f.0.join("scope");
+    let backup = f.0.join("backup");
+    for d in [&dir, &root, &backup] {
+        fs::DirBuilder::new().mode(0o700).create(d).unwrap();
+    }
+    let (db, key) = (dir.to_str().unwrap(), keys.to_str().unwrap());
+    let file = root.join("SYNTHETIC-CANARY.env");
+    fs::write(&file, b"synthetic").unwrap();
+    let save = |id: &str, path: &Path| run(&["--summary", "--save", db, key, "lab", id], &[path]);
+    let first = "2026-03-01T00:00:00Z";
+    let earlier = "2026-02-01T00:00:00Z";
+    let add = |id: &str, prior: &str, owner: &str, at: &str| {
+        cli(&[
+            "annotate",
+            db,
+            key,
+            "lab",
+            "r1",
+            "occ.00000",
+            id,
+            prior,
+            owner,
+            "service",
+            "reviewed",
+            at,
+        ])
+    };
+    assert!(!add("1", "0", "12", first).status.success());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    assert!(save("r1", &root).status.success());
+    assert!(add("1", "0", "12", first).status.success());
+    assert_eq!(
+        add("1", "0", "12", first).stdout,
+        add("1", "0", "12", first).stdout
+    );
+    assert!(!add("1", "0", "13", first).status.success());
+    assert!(!add("2", "0", "13", first).status.success());
+    assert!(!add("2", "1", "SYNTHETIC-CANARY", first).status.success());
+    assert!(!add("2", "1", "13", "bad").status.success());
+    assert!(add("2", "1", "13", earlier).status.success());
+    assert!(add("1", "0", "12", first).status.success());
+    let past = query(&["reviews", db, key, "lab", "r1", earlier, "--through", "1"]);
+    assert_eq!(past["page"]["items"][0]["owner"], 0);
+    let known = query(&["reviews", db, key, "lab", "r1", first, "--through", "1"]);
+    assert_eq!(known["page"]["items"][0]["owner"], 12);
+    assert_eq!(known["page"]["items"][0]["requires_review"], false);
+    let current = query(&["reviews", db, key, "lab", "r1", first]);
+    assert_eq!(current["page"]["items"][0]["owner"], 13);
+    assert_eq!(current["page"]["through"], 2);
+    assert!(
+        !cli(&["reviews", db, key, "lab", "r1", first, "--through", "3"])
+            .status
+            .success()
+    );
+    fs::write(&file, b"changed size").unwrap();
+    for i in 0..103 {
+        fs::write(root.join(format!("0{i}.env")), b"").unwrap();
+    }
+    assert!(save("r2", &root).status.success());
+    let page = query(&["reviews", db, key, "lab", "r2", first]);
+    assert_eq!(page["page"]["next_after"], 99);
+    assert_eq!(page["page"]["items"].as_array().unwrap().len(), 100);
+    let carried = query(&[
+        "reviews", db, key, "lab", "r2", first, "--owner", "13", "--state", "reviewed", "--after",
+        "99",
+    ]);
+    let entry = &carried["page"]["items"][0];
+    assert_eq!(entry["occurrence"], "occ.00103");
+    assert_eq!(entry["size_or_profile_changed"], true);
+    assert_eq!(entry["carried_from_another_scan"], true);
+    assert_eq!(entry["requires_review"], true);
+    assert!(save("other", &file).status.success());
+    let other = query(&["reviews", db, key, "lab", "other", first]);
+    assert_eq!(other["page"]["items"][0]["owner"], 0);
+    let events = query(&["events", db, key, "lab", "1"]);
+    assert_eq!(events["events"].as_array().unwrap().len(), 1);
+    assert_eq!(events["events"][0]["prior"], 1);
+    for marker in ["CANARY", "location_tag", "scope", "path_hex"] {
+        assert!(!events.to_string().contains(marker));
+    }
+    let to = backup.to_str().unwrap();
+    query(&["copy", db, key, "lab", to, key]);
+    assert_eq!(events, query(&["events", to, key, "lab", "1"]));
+    assert_eq!(query(&["verify", to, key, "lab"])["verified"], true);
+}

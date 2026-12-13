@@ -108,6 +108,9 @@ pub fn query(
     mut args: impl Iterator<Item = OsString>,
 ) -> Option<Value> {
     use ds_domain::graph::{decode, ValidationMode};
+    if matches!(cmd, "reviews" | "annotate" | "events") {
+        return reviews(guard, cmd, args);
+    }
     if matches!(
         cmd,
         "trace" | "verify" | "copy" | "history" | "diff" | "coverage"
@@ -245,4 +248,70 @@ pub fn query(
         _ => return None,
     };
     args.next().is_none().then_some(result)
+}
+
+fn reviews(
+    guard: &OfflineGuard,
+    cmd: &str,
+    mut args: impl Iterator<Item = OsString>,
+) -> Option<Value> {
+    use ds_storage::graph::reviews::{Annotation, Filter, Purpose, State};
+    let dir = PathBuf::from(args.next()?);
+    let keys = PathBuf::from(args.next()?);
+    let domain = args.next()?.into_string().ok()?;
+    if cmd == "annotate" {
+        let run = RunId::parse(args.next()?.to_str()?)?;
+        let occurrence = args.next()?.into_string().ok()?;
+        let event_id = args.next()?.to_str()?.parse().ok()?;
+        let prior = args.next()?.to_str()?.parse::<u32>().ok()?;
+        let owner = args.next()?.to_str()?.parse().ok()?;
+        let purpose = Purpose::parse(args.next()?.to_str()?)?;
+        let state = State::parse(args.next()?.to_str()?)?;
+        let effective = args.next()?.into_string().ok()?;
+        if args.next().is_some() {
+            return None;
+        }
+        let mut db = SqliteGraphCatalog::edit_existing(guard, &dir, &keys, &domain).ok()?;
+        let seq = db
+            .annotate(
+                &run,
+                &occurrence,
+                Annotation {
+                    event_id,
+                    prior: (prior != 0).then_some(prior),
+                    owner,
+                    purpose,
+                    state,
+                    effective: &effective,
+                },
+            )
+            .ok()?;
+        return Some(json!({"schema_version":1,"sequence":seq}));
+    }
+    let mut db = SqliteGraphCatalog::local(guard, &dir, &keys, &domain, false).ok()?;
+    if cmd == "events" {
+        let after = match args.next() {
+            None => 0,
+            Some(n) => n.to_str()?.parse().ok()?,
+        };
+        if args.next().is_some() {
+            return None;
+        }
+        return Some(json!({"schema_version":1,"events":db.events(after).ok()?}));
+    }
+    let run = RunId::parse(args.next()?.to_str()?)?;
+    let at = args.next()?.into_string().ok()?;
+    let mut filter = Filter::default();
+    while let Some(flag) = args.next() {
+        let value = args.next()?;
+        let value = value.to_str()?;
+        match flag.to_str()? {
+            "--through" if filter.through.is_none() => filter.through = Some(value.parse().ok()?),
+            "--after" if filter.after.is_none() => filter.after = Some(value.parse().ok()?),
+            "--owner" if filter.owner.is_none() => filter.owner = Some(value.parse().ok()?),
+            "--state" if filter.state.is_none() => filter.state = Some(State::parse(value)?),
+            _ => return None,
+        }
+    }
+    Some(json!({"schema_version":1,"page":db.reviews(&run,&at,filter).ok()?}))
 }

@@ -32,3 +32,7 @@ ds-discovery.workspace = true
 [[test]]
 name = "interruption"
 harness = false
+
+[[test]]
+name = "migration"
+harness = false

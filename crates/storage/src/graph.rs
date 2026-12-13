@@ -4,6 +4,7 @@ pub mod history;
 mod keys;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod local;
+pub mod reviews;
 use crate::StorageError;
 use ds_domain::{
     graph::{self, Graph, ValidatedGraph, ValidationMode, MAX_GRAPH_BYTES},
@@ -32,6 +33,8 @@ pub struct SqliteGraphCatalog {
     connection: Connection,
     domain: String,
     mode: ValidationMode,
+    // On disk every snapshot must be committed with its scoped index.
+    persistent: bool,
 }
 
 impl SqliteGraphCatalog {
@@ -62,6 +65,7 @@ impl SqliteGraphCatalog {
             connection,
             domain: domain.to_owned(),
             mode,
+            persistent: false,
         })
     }
 }
@@ -106,7 +110,7 @@ impl GraphStoragePort for SqliteGraphCatalog {
         snapshot: &RunId,
         graph: &ValidatedGraph,
     ) -> Result<(), StorageError> {
-        if graph.domain() != self.domain || graph.mode() != self.mode {
+        if self.persistent || graph.domain() != self.domain || graph.mode() != self.mode {
             return Err(StorageError::InvalidRecord);
         }
         let tx = self

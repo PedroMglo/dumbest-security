@@ -7,6 +7,28 @@ use ds_isolation::OfflineGuard;
 use rusqlite::{Connection, OpenFlags};
 use std::{fs, os::unix::fs::OpenOptionsExt, path::Path};
 
+const REVIEWS: &str = include_str!("../../../../migrations/sqlite/0005_reviews.sql");
+fn version(db: &Connection) -> Result<i64, StorageError> {
+    db.pragma_query_value(None, "user_version", |r| r.get(0))
+        .map_err(|_| Corrupt)
+}
+fn upgrade(tx: &rusqlite::Transaction<'_>) -> Result<(), StorageError> {
+    if version(tx)? != 2 {
+        return Err(Corrupt);
+    }
+    tx.execute_batch(REVIEWS).map_err(|_| Unavailable)?;
+    tx.pragma_update(None, "user_version", 3)
+        .map_err(|_| Unavailable)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Read,
+    Save,
+    CreateCopy,
+    Append,
+}
+
 const NAME: &str = "catalog.sqlite";
 const APP_ID: i64 = 0x44534731;
 
@@ -20,7 +42,23 @@ impl SqliteGraphCatalog {
         domain: &str,
         writable: bool,
     ) -> Result<Self, StorageError> {
-        Self::open(guard, dir, keys, domain, writable, false)
+        Self::open(
+            guard,
+            dir,
+            keys,
+            domain,
+            if writable { Access::Save } else { Access::Read },
+        )
+    }
+
+    /// Never initialize a catalog as a side effect of a review request.
+    pub fn edit_existing(
+        guard: &OfflineGuard,
+        dir: &Path,
+        keys: &Path,
+        domain: &str,
+    ) -> Result<Self, StorageError> {
+        Self::open(guard, dir, keys, domain, Access::Append)
     }
 
     fn open(
@@ -28,9 +66,9 @@ impl SqliteGraphCatalog {
         dir: &Path,
         keys: &Path,
         domain: &str,
-        writable: bool,
-        create_only: bool,
+        access: Access,
     ) -> Result<Self, StorageError> {
+        let writable = access != Access::Read;
         if rusqlite::version_number() < 3037000 {
             return Err(Unavailable);
         }
@@ -48,11 +86,11 @@ impl SqliteGraphCatalog {
             }
             exists = true;
         }
-        if exists && create_only {
+        if exists && access == Access::CreateCopy {
             return Err(Unavailable);
         }
         if !exists {
-            if !writable {
+            if matches!(access, Access::Read | Access::Append) {
                 return Err(Unavailable);
             }
             fs::OpenOptions::new()
@@ -103,11 +141,15 @@ impl SqliteGraphCatalog {
                 .map_err(|_| Unavailable)?;
             tx.pragma_update(None, "user_version", 2)
                 .map_err(|_| Unavailable)?;
+            upgrade(&tx)?;
             tx.commit().map_err(|_| Unavailable)?;
+        }
+        let format = version(&connection)?;
+        if format != 3 && (writable || format != 2) {
+            return Err(Corrupt);
         }
         for (key, value) in [
             ("application_id", APP_ID),
-            ("user_version", 2),
             ("trusted_schema", 0),
             ("foreign_keys", 1),
         ] {
@@ -137,6 +179,7 @@ impl SqliteGraphCatalog {
             return Err(InvalidRecord);
         }
         db.connection = connection;
+        db.persistent = true;
         Ok(db)
     }
 }
@@ -156,13 +199,19 @@ impl SqliteGraphCatalog {
             return Err(InvalidRecord);
         }
         self.verify()?;
-        let mut target = Self::open(guard, dir, keys, &self.domain, true, true)?;
+        let mut target = Self::open(guard, dir, keys, &self.domain, Access::CreateCopy)?;
         {
             let backup =
                 Backup::new(&self.connection, &mut target.connection).map_err(|_| Unavailable)?;
             if !matches!(backup.step(-1).map_err(|_| Unavailable)?, StepResult::Done) {
                 return Err(Unavailable);
             }
+        }
+        // Migrate only the verified backup, never the source.
+        if version(&target.connection)? == 2 {
+            let tx = target.connection.transaction().map_err(|_| Unavailable)?;
+            upgrade(&tx)?;
+            tx.commit().map_err(|_| Unavailable)?;
         }
         drop(target);
         Self::local(guard, dir, keys, &self.domain, false)?.verify()
@@ -187,6 +236,9 @@ impl SqliteGraphCatalog {
             if statement.exists([]).map_err(|_| Corrupt)? {
                 return Err(Corrupt);
             }
+        }
+        if version(&self.connection)? == 3 {
+            self.verify_reviews()?;
         }
         let mut stmt = self
             .connection
