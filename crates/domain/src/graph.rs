@@ -290,7 +290,7 @@ fn evidence_valid(r: &Relationship, methods: &[Method], mode: ValidationMode) ->
     }
 }
 
-pub fn validate(graph: Graph, domain: &str, mode: ValidationMode) -> Result<ValidatedGraph, GraphError> {
+pub fn validate(mut graph: Graph, domain: &str, mode: ValidationMode) -> Result<ValidatedGraph, GraphError> {
     if graph.schema_version != 1 { return Err(GraphError::UnsupportedVersion); }
     check_id(domain)?;
     if graph.nodes.len() > MAX_NODES || graph.scan_runs.len() > MAX_RECORDS
@@ -383,6 +383,13 @@ pub fn validate(graph: Graph, domain: &str, mode: ValidationMode) -> Result<Vali
         }
         if !evidence_valid(r,&methods,mode) { return Err(GraphError::InvalidEvidence); }
     }
+    // Input order is not provenance. Canonicalize set-like collections
+    // for deterministic storage and idempotent retry.
+    graph.nodes.sort_by(|a,b| a.id().cmp(b.id()));
+    graph.scan_runs.sort_by(|a,b| a.id.cmp(&b.id));
+    graph.observations.sort_by(|a,b| a.id.cmp(&b.id));
+    graph.relationships.sort_by(|a,b| a.id.cmp(&b.id));
+    for r in &mut graph.relationships { r.observation_ids.sort(); }
     let index = graph.nodes.iter().enumerate().map(|(i,n)|(n.id().to_owned(),i)).collect();
     Ok(ValidatedGraph { graph, domain:domain.to_owned(), mode, nodes:index })
 }

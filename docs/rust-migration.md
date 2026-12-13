@@ -26,3 +26,11 @@ Run synthetic tests only, on a dedicated local Linux machine; no hosted CI. Vali
 The full graph JSON Schema and fixtures remain in the repository. Rust validation of the graph contract, content detectors, persistent protected on-disk SQLite, and the isolated same-host/private LAN/Tailscale PostgreSQL adapter are subsequent increments. No TCP, DNS, HTTP or other network client added by this branch. Private PostgreSQL is permitted only through the separate restricted persistence boundary after validation (ADR-007).
 
 Do not delete the legacy Python files before Rust parity tests pass. No new Python functionality is permitted. Preserve only history after migration.
+
+## Lineage and snapshot increment
+
+The new ds-domain graph module decodes bounded, closed-field graph-v1 records, validates unique identifiers, domain boundaries, typed endpoints, version ordinals, evidence references and timestamps. Synthetic evidence is rejected in catalog mode. It deliberately refuses unsupported confirmed assertions (e.g. observed file access is not evidence of password use). The chrono candidate is restricted to RFC3339 parsing with no clock or OS timezone features; review dependencies before lockfile generation.
+
+The ds-lineage crate provides bounded bidirectional neighborhoods, as-of assertion filtering, conservative all-known-evidence impact analysis and paginated catalog search. Reuse/copy/rotation alone does not propagate impact. Structural associations are separate from assertions. Historical queries omit unversioned structural associations, and no query proves absence of consumers.
+
+The new GraphStoragePort and SqliteGraphCatalog provide an independent in-memory, domain/mode-scoped immutable snapshot store with canonical order, idempotent retries, parameterized SQL and revalidation on read. This is a draft snapshot format, not a normalized graph database or a protected persistent catalog. PostgreSQL has the corresponding draft schema only. No scan-to-graph bridge or network communication was enabled. All new code and tests are Rust. No Cargo compilation/test results yet; do not merge before local validation.

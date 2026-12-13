@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 //! Evidence-aware local lineage and conservative impact traversal.
+pub mod catalog;
+
 use ds_domain::graph::{timestamp, Confidence, GraphError, Node, Relation, ValidatedGraph};
 use chrono::{DateTime, FixedOffset};
 use serde::Serialize;
@@ -48,6 +50,8 @@ pub struct QueryResult {
     pub links: Vec<Link>,
     pub truncated: bool,
     pub incomplete_source_coverage: bool,
+    /// False for historical assertion queries: node lifetimes are not reconstructed.
+    pub includes_unversioned_structure: bool,
     /// Always true: missing evidence cannot establish safety of a change.
     pub absence_is_not_proof: bool,
 }
@@ -119,13 +123,15 @@ pub fn neighborhood(
             connect(&r.from_id,&r.to_id,assertion_link(&r.id),r.confidence==Confidence::Confirmed);
         }
     }
-    walk(graph,root,adj,limits)
+    walk(graph,root,adj,limits,t.is_none())
 }
 
 /// Read-only potential impact, not a remediation executor. The direction is
 /// dependency -> dependent, not necessarily the direction stored in the graph.
 /// Reuse, rotation, copying and storage-location proximity do not by themselves
 /// imply a causal dependency. Observed file access yields possible impact only.
+/// All recorded assertions (including historical ones) are considered here;
+/// this is a conservative all-known-evidence view, not a current-state guarantee.
 pub fn impact(graph: &ValidatedGraph, root: &str, limits: Limits) -> Result<QueryResult,QueryError> {
     use Relation as R;
     let mut adj = Adjacency::new();
@@ -143,10 +149,10 @@ pub fn impact(graph: &ValidatedGraph, root: &str, limits: Limits) -> Result<Quer
         };
         add(&mut adj,from,to,assertion_link(&r.id),confirmed);
     }
-    walk(graph,root,adj,limits)
+    walk(graph,root,adj,limits,true)
 }
 
-fn walk(graph:&ValidatedGraph,root:&str,mut adj:Adjacency,limits:Limits)
+fn walk(graph:&ValidatedGraph,root:&str,mut adj:Adjacency,limits:Limits,includes_unversioned_structure:bool)
     -> Result<QueryResult,QueryError> {
     if !limits.valid() { return Err(QueryError::InvalidLimits); }
     if graph.node(root).is_none() { return Err(QueryError::UnknownRoot); }
@@ -195,6 +201,7 @@ fn walk(graph:&ValidatedGraph,root:&str,mut adj:Adjacency,limits:Limits)
     Ok(QueryResult {
         root:root.to_owned(),reached:reached.into_values().collect(),links:links.into_iter().collect(),
         truncated,incomplete_source_coverage:graph.has_incomplete_coverage(),
+        includes_unversioned_structure,
         absence_is_not_proof:true,
     })
 }

@@ -2,6 +2,8 @@
 //! Backend-neutral inventory persistence. Only in-memory SQLite is enabled
 //! in this unvalidated foundation. Real on-disk catalogs and private PostgreSQL
 //! are blocked until confinement and protected storage are validated.
+pub mod graph;
+
 use ds_domain::{Candidate, CandidateKind, Evidence, RunId, ScanReport, SkipReason};
 use rusqlite::{params, Connection, OptionalExtension};
 

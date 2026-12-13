@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 ds-domain.workspace = true
 rusqlite.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
