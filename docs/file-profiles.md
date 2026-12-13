@@ -1,4 +1,4 @@
-# File Profile Registry v1 (Rust draft)
+# File Profile Registry v2 (Rust draft)
 
 The registry recognizes common names, suffixes, extensions and path components. It is not a list of places to scan automatically, and it is not an allowlist limiting future content detection. Every scan still requires explicit authorized paths and the mandatory offline guard.
 
@@ -20,7 +20,7 @@ The registry recognizes common names, suffixes, extensions and path components. 
 | structured-config | JSON, YAML, TOML, INI, XML, conf, properties | bounded config parsing |
 | database / archive | SQLite/DB, ZIP/TAR/GZ, backup formats | deferred, no implicit open/decompression |
 
-The canonical registry is crates/discovery/src/profiles.rs. The table is illustrative; the native CLI `profiles` lists the full registry in JSON, including priorities and planned parser families. Stable profile IDs and registry version accompany each inventory report. Exact contextual path suffix wins over exact name, then prefix/suffix and extension. Paths are matched by components; case-insensitive ASCII filename hints do not imply file identity. Non-UTF8 names can remain unmatched. Names are evidence of a candidate only, never proof of a secret, certificate, or private key.
+The canonical registry is crates/discovery/src/profiles.rs. The table is illustrative; the native CLI `profiles` lists the full registry in JSON, including priorities and planned parser families. Stable profile IDs and registry version accompany each inventory report. Exact contextual path suffix wins over exact name, then prefix/suffix and extension. Paths are matched by components; case-insensitive ASCII filename hints do not imply file identity. Version 2 applies ASCII patterns to native path bytes, including names with invalid UTF-8. Version 1 coverage remains readable. Comparisons across registry versions are refused. Names are evidence of a candidate only, never proof of a secret, certificate, or private key.
 
 ## Coverage and schema
 
@@ -40,6 +40,8 @@ All content-reading code and adapters must be Rust-first and meet ADR-006/007 is
 
 ## Isolated format experiment
 
-The separate Rust formats module accepts at most 8 KiB of already resident synthetic bytes. Its API requires a MemoryGuard issued after the network filter and a second Seccomp filter with a default deny action. The standalone formats test uses 18 byte fixtures, including malformed objects, label-only JSON and assignment hints, ambiguous text, binary magic and armor markers. It checks refusal of file opening and socket creation. This experiment has no input path in the CLI.
+The separate Rust formats module accepts at most 8 KiB of already resident synthetic bytes. Its API requires a MemoryGuard issued after the network filter and a second Seccomp filter with a default deny action. The standalone formats test uses bounded byte fixtures, including malformed objects, label-only JSON and assignment hints, ambiguous text, binary magic and armor markers. It checks refusal of file opening and socket creation. This experiment has no input path in the CLI.
 
-A header does not establish a valid container, key or certificate. Field labels are case-insensitive top-level hints. Nested fields, encodings other than UTF-8, structured YAML/TOML, archive expansion, unlock, value verification and template execution are unsupported. No claim about precision or recall on real data. The computation profile permits no read, write, open, mmap, socket or exec call. A reviewed input transfer, output projection and memory/resource limits remain prerequisites for an actual content worker.
+A header does not establish a valid container, key or certificate. JSON hints include nested arrays and objects. Reject duplicate keys, trailing input, depth over 16, keys over 256 bytes, maps over 128 entries and arrays over 256 elements. A refused JSON document carries no field hint. The experiment does not support encodings other than UTF-8, structured YAML/TOML, archive expansion, unlock, value verification and template execution. No claim about precision or recall on real data. The computation profile permits no read, write, open, mmap, socket or exec call. A reviewed input transfer, output projection and memory/resource limits remain prerequisites for an actual content worker.
+
+Run `cargo bench --offline --locked -p ds-discovery --bench formats` for the label experiment. A sealed child compares the four confusion counts to an explicit oracle for each of 10,000 batches. Only exit status is observed. Timing includes startup. The 14 fixtures include a documentation false positive and two misses (YAML syntax and an unsupported spelling). The corpus is too small to estimate real-world accuracy.

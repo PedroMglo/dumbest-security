@@ -10,6 +10,15 @@ fn main() {
             false,
         ),
         (br#"{"pass\u0077ord":null}"#, JsonObject, true),
+        (
+            br#"[{"nested":[{"token":"SYNTHETIC-CANARY"}]}]"#,
+            JsonArray,
+            true,
+        ),
+        (br#"{"a":[1,2.0,-2,true,null,"secret"]}"#, JsonObject, false),
+        (br#"{"a":{"secret":true},"a":2}"#, Malformed, false),
+        (br#"{"secret":"x","\u0073ecret":2}"#, Malformed, false),
+        (br#"[{"secret":"x"},]"#, Malformed, false),
         (br#"{"token":}"#, Malformed, false),
         (br#"{"token":1} trailing"#, Malformed, false),
         (b"export API_KEY=SYNTHETIC-CANARY", AssignmentText, true),
@@ -30,10 +39,23 @@ fn main() {
         (b"unknown", OtherText, false),
         (&[b'a'; MAX_INPUT + 1], Limit, false),
     ];
+    let deep = format!("{}0{}", "[".repeat(17), "]".repeat(17));
+    let wide = format!("[{}0]", "0,".repeat(256));
+    let map = format!(
+        "{{{}}}",
+        (0..129)
+            .map(|i| format!(r#""a{i}":0"#))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let key = format!(r#"{{"{}":1}}"#, "k".repeat(257));
     let guard = ds_isolation::OfflineGuard::enter()
         .unwrap()
         .restrict_to_memory()
         .unwrap();
+    for data in [deep, wide, map, key] {
+        assert_eq!(classify(&guard, data.as_bytes()).format, Malformed);
+    }
     for &(input, format, potential_credential_field) in cases {
         let hint = classify(&guard, input);
         assert_eq!(

@@ -95,7 +95,7 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(g.graph().observations[0].rule_id, "profile.v1.dotenv");
+        assert_eq!(g.graph().observations[0].rule_id, "profile.v2.dotenv");
         assert!(g.graph().relationships.is_empty());
         r.candidates[0].profile_id = "unreviewed".into();
         assert_eq!(

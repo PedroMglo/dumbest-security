@@ -98,7 +98,7 @@ fn profiles_are_visible_without_scanning() {
         .unwrap();
     assert!(result.status.success());
     let json: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(json["registry_version"], 1);
+    assert_eq!(json["registry_version"], 2);
     assert_eq!(json["content_parsers_enabled"], false);
     assert!(json["profiles"]
         .as_array()
@@ -267,7 +267,7 @@ fn offline_scan_reopen_query_review_and_domain_boundary() {
     let bytes = fs::read(&db).unwrap();
     assert!(!bytes.starts_with(b"SQLite format 3"));
     for token in [
-        "profile.v1.dotenv",
+        "profile.v2.dotenv",
         "domain.test",
         "graph_snapshots",
         "synthetic-canary",
@@ -279,7 +279,7 @@ fn offline_scan_reopen_query_review_and_domain_boundary() {
     let catalog = query(&["catalog", path, keys, "domain.test", "first"]);
     assert_eq!(
         catalog["result"]["observations"][0]["rule_id"],
-        "profile.v1.dotenv"
+        "profile.v2.dotenv"
     );
     let lineage = query(&["lineage", path, keys, "domain.test", "first", "occ.00000"]);
     assert_eq!(lineage["result"]["reached"][0]["id"], "source.scan");

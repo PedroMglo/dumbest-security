@@ -70,7 +70,7 @@ impl Summary {
     pub fn valid(&self) -> bool {
         self.schema_version == 1
             && !self.content_examined
-            && self.profile_registry_version == 1
+            && (1..=crate::PROFILE_REGISTRY_VERSION).contains(&self.profile_registry_version)
             && self.visited <= 1_000_000
             && self.regular_file_visits <= self.visited
             && self.unmatched_regular_file_visits <= self.regular_file_visits

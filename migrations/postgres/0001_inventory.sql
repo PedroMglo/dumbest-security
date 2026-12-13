@@ -5,7 +5,7 @@ CREATE TABLE scan_runs (
     complete BOOLEAN NOT NULL,
     regular_file_visits BIGINT NOT NULL CHECK (regular_file_visits BETWEEN 0 AND visited),
     unmatched_regular_file_visits BIGINT NOT NULL CHECK (unmatched_regular_file_visits BETWEEN 0 AND regular_file_visits),
-    profile_registry_version INTEGER NOT NULL CHECK (profile_registry_version = 1)
+    profile_registry_version INTEGER NOT NULL CHECK (profile_registry_version IN (1, 2))
 );
 CREATE TABLE scan_skips (
     run_id TEXT NOT NULL REFERENCES scan_runs(run_id) ON DELETE CASCADE,

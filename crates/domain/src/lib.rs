@@ -145,11 +145,12 @@ pub struct ScanReport {
     pub skipped: BTreeMap<SkipReason, u64>,
     pub candidates: Vec<Candidate>,
 }
+pub const PROFILE_REGISTRY_VERSION: u32 = 2;
 impl Default for ScanReport {
     fn default() -> Self {
         Self {
             schema_version: 2,
-            profile_registry_version: 1,
+            profile_registry_version: PROFILE_REGISTRY_VERSION,
             visited: 0,
             regular_file_visits: 0,
             unmatched_regular_file_visits: 0,
@@ -169,7 +170,7 @@ impl ScanReport {
     }
     pub fn structurally_valid(&self) -> bool {
         self.schema_version == 2
-            && self.profile_registry_version == 1
+            && (1..=PROFILE_REGISTRY_VERSION).contains(&self.profile_registry_version)
             && self.visited <= 1_000_000
             && self.regular_file_visits <= self.visited
             && self.unmatched_regular_file_visits <= self.regular_file_visits

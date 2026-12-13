@@ -5,7 +5,7 @@ use ds_domain::CandidateKind;
 use serde::Serialize;
 use std::path::Path;
 
-pub const REGISTRY_VERSION: u32 = 1;
+pub const REGISTRY_VERSION: u32 = ds_domain::PROFILE_REGISTRY_VERSION;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "match", content = "pattern", rename_all = "snake_case")]
@@ -312,15 +312,19 @@ pub static PROFILES: &[Profile] = &[
     },
 ];
 
-fn specificity(pattern: Pattern, path: &Path, name: &str) -> Option<(u8, usize)> {
+fn specificity(pattern: Pattern, path: &Path, name: &[u8]) -> Option<(u8, usize)> {
     match pattern {
         // Component boundaries, case-sensitive on Linux. Name patterns are
         // ASCII-case-insensitive, never Unicode-fold arbitrary paths.
         PathSuffix(s) if path.ends_with(Path::new(s)) => Some((5, s.len())),
-        Name(s) if name == s => Some((4, s.len())),
-        Prefix(s) if name.starts_with(s) => Some((3, s.len())),
-        Suffix(s) if name.ends_with(s) => Some((3, s.len())),
-        Extension(s) if name.rsplit_once('.').is_some_and(|(_, ext)| ext == s) => {
+        Name(s) if name == s.as_bytes() => Some((4, s.len())),
+        Prefix(s) if name.starts_with(s.as_bytes()) => Some((3, s.len())),
+        Suffix(s) if name.ends_with(s.as_bytes()) => Some((3, s.len())),
+        Extension(s)
+            if name
+                .strip_suffix(s.as_bytes())
+                .is_some_and(|stem| stem.ends_with(b".")) =>
+        {
             Some((2, s.len()))
         }
         _ => None,
@@ -330,7 +334,7 @@ fn specificity(pattern: Pattern, path: &Path, name: &str) -> Option<(u8, usize)>
 /// Stable precedence: path suffix > exact filename > longer prefix/suffix >
 /// extension. Remaining ties use registry declaration order. No fuzzy matches.
 pub fn classify_path(path: &Path) -> Option<&'static Profile> {
-    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    let name = path.file_name()?.as_encoded_bytes().to_ascii_lowercase();
     let mut best: Option<((u8, usize), &Profile)> = None;
     for profile in PROFILES {
         for &pattern in profile.patterns {
@@ -394,6 +398,22 @@ mod tests {
             ("backup.tar.gz", "archive"),
         ] {
             assert_eq!(profile(path), Some(id));
+        }
+    }
+    #[test]
+    #[cfg(unix)]
+    fn byte_names_keep_ascii_rules_without_lossy_conversion() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        for (name, id) in [
+            (b"\xff.KDBX".as_slice(), Some("keepass")),
+            (b".env.\xfe", Some("dotenv")),
+            (b"\xffkdbx", None),
+            (b"x.kdbx\xff", None),
+        ] {
+            assert_eq!(
+                classify_path(Path::new(OsStr::from_bytes(name))).map(|p| p.id),
+                id
+            );
         }
     }
     #[test]

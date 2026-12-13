@@ -3,10 +3,10 @@
 //! Only the standalone synthetic worker exercises this module.
 #![forbid(unsafe_code)]
 use ds_isolation::MemoryGuard;
-use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
+use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::fmt;
 
-pub const RULE_VERSION: u32 = 1;
+pub const RULE_VERSION: u32 = 2;
 pub const MAX_INPUT: usize = 8192;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +19,7 @@ pub enum Format {
     PrivateKeyArmor,
     OpenPgpArmor,
     JsonObject,
+    JsonArray,
     AssignmentText,
     OtherText,
     Opaque,
@@ -40,19 +41,65 @@ fn field(key: &str) -> bool {
         .any(|label| key.eq_ignore_ascii_case(label))
 }
 
-struct Labels;
+// Use streaming deserialization. Keep only the keys of active maps for
+// duplicate detection. Never build a value tree or evaluate field values.
+#[derive(Clone, Copy)]
+struct Labels(u8);
+impl<'de> DeserializeSeed<'de> for Labels {
+    type Value = bool;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<bool, D::Error> {
+        if self.0 > 16 {
+            return Err(serde::de::Error::custom("depth"));
+        }
+        d.deserialize_any(self)
+    }
+}
 impl<'de> Visitor<'de> for Labels {
     type Value = bool;
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("object")
+        f.write_str("bounded JSON")
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
+        let mut keys = std::collections::BTreeSet::new();
         let mut hit = false;
         while let Some(key) = map.next_key::<String>()? {
             hit |= field(&key);
-            map.next_value::<IgnoredAny>()?;
+            if keys.len() >= 128 || key.len() > 256 || !keys.insert(key) {
+                return Err(serde::de::Error::custom("map"));
+            }
+            hit |= map.next_value_seed(Labels(self.0 + 1))?;
         }
         Ok(hit)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<bool, A::Error> {
+        let mut hit = false;
+        let mut n = 0;
+        while let Some(item) = seq.next_element_seed(Labels(self.0 + 1))? {
+            n += 1;
+            if n > 256 {
+                return Err(serde::de::Error::custom("array"));
+            }
+            hit |= item;
+        }
+        Ok(hit)
+    }
+    fn visit_bool<E>(self, _: bool) -> Result<bool, E> {
+        Ok(false)
+    }
+    fn visit_str<E>(self, _: &str) -> Result<bool, E> {
+        Ok(false)
+    }
+    fn visit_unit<E>(self) -> Result<bool, E> {
+        Ok(false)
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<bool, E> {
+        Ok(false)
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<bool, E> {
+        Ok(false)
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<bool, E> {
+        Ok(false)
     }
 }
 
@@ -98,11 +145,15 @@ pub fn classify(_guard: &MemoryGuard, input: &[u8]) -> Hint {
         }
         _ => {}
     }
-    if text.starts_with('{') {
+    if text.starts_with(['{', '[']) {
         let mut de = serde_json::Deserializer::from_str(text);
-        return match de.deserialize_map(Labels) {
+        return match Labels(0).deserialize(&mut de) {
             Ok(hit) if de.end().is_ok() => Hint {
-                format: JsonObject,
+                format: if text.starts_with('{') {
+                    JsonObject
+                } else {
+                    JsonArray
+                },
                 potential_credential_field: hit,
             },
             _ => only(Malformed),
