@@ -462,9 +462,11 @@ dependencies = [
  "ds-discovery",
  "ds-domain",
  "ds-isolation",
+ "ds-pki",
  "ds-sdk",
  "ds-storage",
  "libc",
+ "rcgen",
  "serde_json",
 ]
 

@@ -13,14 +13,7 @@ pub fn snapshot(report: &ScanReport, start: &str) -> Option<Snapshot> {
 }
 
 fn read_snapshot_pipe(guard: &OfflineGuard) -> Option<ValidatedGraph> {
-    use std::io::Read;
-    guard.restrict_to_snapshot_pipe().ok()?;
-    let mut bytes = Vec::new();
-    std::io::stdin()
-        .lock()
-        .take(MAX_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    let bytes = guard.restrict_to_snapshot_pipe().ok()?.read(MAX_BYTES)?;
     Snapshot::decode(&bytes)?.graph().ok()
 }
 
@@ -28,6 +21,7 @@ pub fn now() -> String {
     chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).to_rfc3339()
 }
 
+#[derive(Clone)]
 pub struct Selection {
     dir: PathBuf,
     keys: PathBuf,
@@ -36,6 +30,13 @@ pub struct Selection {
 }
 
 impl Selection {
+    pub fn watch_run(&self, pass: u32) -> Option<(Self, String)> {
+        let id = format!("{}-{pass}", self.run.as_str());
+        let mut selection = self.clone();
+        selection.run = RunId::parse(&id)?;
+        Some((selection, id))
+    }
+
     pub fn directories(&self) -> (&std::path::Path, &std::path::Path) {
         (&self.dir, &self.keys)
     }
@@ -208,6 +209,18 @@ pub fn query(
             DOMAIN.to_owned(),
             ValidationMode::Catalog,
         )
+    } else if matches!(cmd, "synthetic-pki" | "synthetic-pki-context") {
+        let at = args.next()?;
+        let at = at.to_str().filter(|s| s.len() <= 64)?;
+        let at = chrono::DateTime::parse_from_rfc3339(at).ok()?.timestamp();
+        let query = args.next()?.into_string().ok()?;
+        let pipe = guard.restrict_to_snapshot_pipe().ok()?;
+        let graph = if cmd == "synthetic-pki-context" {
+            ds_pki::inspect_synthetic_context_pipe(pipe, at)?
+        } else {
+            ds_pki::inspect_synthetic_pipe(pipe, at)?
+        };
+        (query, graph, DOMAIN.to_owned(), ValidationMode::Synthetic)
     } else if cmd == "demo" {
         let fixture = include_bytes!("../../../fixtures/graph-v1.json");
         (

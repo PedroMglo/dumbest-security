@@ -120,6 +120,29 @@ pub struct OfflineGuard {
 }
 /// Evidence of a successful default-deny filter for in-memory computation.
 pub struct MemoryGuard(std::marker::PhantomData<std::rc::Rc<()>>);
+
+/// A disposable worker that can read only anonymous stdin and write only the
+/// inherited output streams. Consume the token to read one bounded message.
+pub struct PipeGuard<'a>(&'a OfflineGuard);
+
+impl PipeGuard<'_> {
+    pub fn read(self, limit: usize) -> Option<Vec<u8>> {
+        let _guard = self.0;
+        read_bounded_stdin(limit)
+    }
+}
+
+fn read_bounded_stdin(limit: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .lock()
+        .take(u64::try_from(limit).ok()?.checked_add(1)?)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() <= limit).then_some(bytes)
+}
+
 impl OfflineGuard {
     pub fn enter() -> Result<Self, GuardError> {
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -157,7 +180,7 @@ impl OfflineGuard {
     /// Irreversible guard for a standalone metadata query. Install before
     /// reading any bytes from the anonymous input pipe. Discard on failure.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    pub fn restrict_to_snapshot_pipe(&self) -> Result<(), GuardError> {
+    pub fn restrict_to_snapshot_pipe(&self) -> Result<PipeGuard<'_>, GuardError> {
         let stdin =
             std::fs::read_link("/proc/self/fd/0").map_err(|_| GuardError::StartupDescriptors)?;
         if !stdin.as_os_str().as_encoded_bytes().starts_with(b"pipe:[") {
@@ -166,7 +189,8 @@ impl OfflineGuard {
         linux::bound_worker()?;
         self.deny_filesystem()?;
         let _seed = std::collections::hash_map::RandomState::new();
-        linux::snapshot_pipe()
+        linux::snapshot_pipe()?;
+        Ok(PipeGuard(self))
     }
     pub fn mounts(&self) -> &MountPolicy {
         &self.mounts

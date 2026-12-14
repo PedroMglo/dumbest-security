@@ -1,17 +1,19 @@
 //! Experimental, memory-only classification. No paths, reader, value
 //! projection, template execution, decompression or credential verification.
-//! Only the standalone synthetic worker exercises this module.
+//! Use only in sealed synthetic workers.
 #![forbid(unsafe_code)]
-use ds_isolation::MemoryGuard;
+use ds_isolation::{MemoryGuard, PipeGuard};
 use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::Serialize;
 use std::fmt;
 
 mod structured;
 
-pub const RULE_VERSION: u32 = 3;
+pub const RULE_VERSION: u32 = 4;
 pub const MAX_INPUT: usize = 8192;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Format {
     KdbxHeader,
     SqliteHeader,
@@ -24,6 +26,7 @@ pub enum Format {
     JsonArray,
     Yaml,
     Toml,
+    Ini,
     AssignmentText,
     OtherText,
     Opaque,
@@ -33,7 +36,7 @@ pub enum Format {
 
 /// This bit indicates a recognized field label only. A placeholder, empty
 /// field or reference can also produce a hint. Never infer a usable value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Hint {
     pub format: Format,
     pub potential_credential_field: bool,
@@ -108,6 +111,14 @@ impl<'de> Visitor<'de> for Labels {
 }
 
 pub fn classify(_guard: &MemoryGuard, input: &[u8]) -> Hint {
+    detect(input)
+}
+
+pub fn classify_synthetic_pipe(guard: PipeGuard<'_>) -> Option<Hint> {
+    Some(detect(&guard.read(MAX_INPUT)?))
+}
+
+fn detect(input: &[u8]) -> Hint {
     use Format::*;
     let only = |format| Hint {
         format,

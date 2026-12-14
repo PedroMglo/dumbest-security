@@ -688,6 +688,91 @@ fn logical_quota_counts_unknown_visits_and_progress_is_redacted() {
 }
 
 #[test]
+fn sealed_synthetic_parsers_omit_values_and_refuse_invalid_input() {
+    use std::{io::Write, process::Stdio};
+    let pipe = |args: &[&str], data: &[u8]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dumbest-security"))
+            .env_clear()
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(data).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let redacted = |out: &std::process::Output| {
+        for bytes in [&out.stdout, &out.stderr] {
+            assert!(!String::from_utf8_lossy(bytes).contains("SYNTHETIC-CANARY"));
+        }
+    };
+    let format = ["synthetic-format"];
+    let classified = pipe(&format, br#"{"password":"SYNTHETIC-CANARY"}"#);
+    assert!(classified.status.success());
+    redacted(&classified);
+    let hint: serde_json::Value = serde_json::from_slice(&classified.stdout).unwrap();
+    assert_eq!(hint["hint"]["format"], "json_object");
+    assert_eq!(hint["hint"]["potential_credential_field"], true);
+    let too_large = pipe(&format, &[b'a'; 8193]);
+    assert_eq!(too_large.status.code(), Some(1));
+    assert!(too_large.stdout.is_empty());
+    let regular = Fixture::new();
+    let path = regular.0.join("source.json");
+    fs::write(&path, br#"{"password":"SYNTHETIC-CANARY"}"#).unwrap();
+    let refused = Command::new(env!("CARGO_BIN_EXE_dumbest-security"))
+        .args(format)
+        .stdin(fs::File::open(path).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(refused.stdout.is_empty());
+
+    let certificate = rcgen::generate_simple_self_signed(vec!["SYNTHETIC-CANARY.invalid".into()])
+        .unwrap()
+        .cert;
+    let pki = ["synthetic-pki", "2026-01-01T00:00:00Z", "catalog"];
+    let catalog = pipe(&pki, certificate.der());
+    assert!(catalog.status.success(), "{:?}", catalog.stderr);
+    redacted(&catalog);
+    let listing: serde_json::Value = serde_json::from_slice(&catalog.stdout).unwrap();
+    assert_eq!(listing["synthetic"], true);
+    assert!(listing["result"]["page"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == "certificate.0"));
+    let invalid = pipe(&pki, b"-----BEGIN PRIVATE KEY-----\nSYNTHETIC-CANARY\n");
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(invalid.stdout.is_empty());
+    redacted(&invalid);
+    let context = [
+        "synthetic-pki-context",
+        "2026-01-01T00:00:00Z",
+        "impact",
+        "certificate.0",
+    ];
+    let with_header = |header: &[u8]| [header, b"\n", certificate.der().as_ref()].concat();
+    let result = pipe(
+        &context,
+        &with_header(br#"{"schema_version":1,"stores":[[1,0]],"deployments":[[2,0]]}"#),
+    );
+    assert!(result.status.success());
+    redacted(&result);
+    let report = String::from_utf8_lossy(&result.stdout);
+    assert!(report.contains("deployment.2"));
+    for header in [
+        br#"{"schema_version":1,"stores":[[1,1]],"deployments":[]}"#.as_slice(),
+        br#"{"schema_version":1,"stores":[],"deployments":[[1,0]],"password":"SYNTHETIC-CANARY"}"#,
+    ] {
+        let invalid = pipe(&context, &with_header(header));
+        assert_eq!(invalid.status.code(), Some(1));
+        assert!(invalid.stdout.is_empty());
+        redacted(&invalid);
+    }
+}
+
+#[test]
 fn snapshot_transport_roundtrip_keeps_only_typed_evidence() {
     use std::{io::Write, os::unix::fs::DirBuilderExt, process::Stdio};
     let f = Fixture::new();
@@ -937,6 +1022,52 @@ fn bounded_idle_watch_emits_one_summary_and_no_path() {
     ] {
         assert_eq!(cli(&args).status.code(), Some(1));
     }
+}
+
+#[test]
+fn watch_persists_selective_reconciliation_with_unchanged_evidence() {
+    use std::{io::BufRead, os::unix::fs::DirBuilderExt, process::Stdio};
+    let f = Fixture::new();
+    let scope = f.0.join("scope");
+    let hot = scope.join("hot");
+    let cold = scope.join("cold");
+    fs::create_dir_all(&hot).unwrap();
+    fs::create_dir(&cold).unwrap();
+    let old = hot.join("SYNTHETIC-CANARY.env");
+    fs::write(&old, b"synthetic").unwrap();
+    fs::write(cold.join("settings.toml"), b"synthetic").unwrap();
+    let db = f.0.join("db");
+    fs::DirBuilder::new().mode(0o700).create(&db).unwrap();
+    let keys = f.keys();
+    let (db, keys, scope) = (
+        db.to_str().unwrap(),
+        keys.to_str().unwrap(),
+        scope.to_str().unwrap(),
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dumbest-security"))
+        .args(["watch", "2", scope, "--save", db, keys, "lab", "watch"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut updates = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut next = || {
+        let line = updates.next().unwrap().unwrap();
+        assert!(!line.contains("CANARY") && !line.contains("path_hex"));
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()
+    };
+    assert_eq!(next()["saved_run"], "watch-1");
+    fs::rename(old, hot.join("example.pem")).unwrap();
+    let changed = next();
+    assert_eq!(changed["saved_run"], "watch-2");
+    assert_eq!(changed["update"]["selective"], true);
+    assert_eq!(changed["update"]["entries_checked"], 2);
+    assert_eq!(next()["end"], "elapsed");
+    assert!(child.wait().unwrap().success());
+    let before = query(&["overview", db, keys, "lab", "watch-1"]).to_string();
+    let after = query(&["overview", db, keys, "lab", "watch-2"]).to_string();
+    assert!(before.contains("dotenv") && before.contains("structured-config"));
+    assert!(after.contains("crypto-material") && after.contains("structured-config"));
+    assert!(!after.contains("dotenv") && !after.contains("CANARY"));
 }
 
 #[test]

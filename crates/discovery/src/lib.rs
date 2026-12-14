@@ -217,13 +217,17 @@ mod linux {
                         }
                         self.path_bytes += len;
                         self.seen_candidates.insert(path.to_owned());
-                        self.report.candidates.push(Candidate {
+                        let candidate = Candidate {
                             path_hex: path_hex(path.as_os_str().as_bytes()),
                             kind: profile.kind,
                             profile_id: profile.id.to_owned(),
                             size_bytes: meta.len(),
                             evidence: Evidence::FilenameOnly,
-                        });
+                        };
+                        if let Some(watch) = &mut self.watch {
+                            watch.remember(path, &candidate);
+                        }
+                        self.report.candidates.push(candidate);
                     }
                 } else {
                     self.report.unmatched_regular_file_visits += 1;

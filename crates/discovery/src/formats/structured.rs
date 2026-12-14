@@ -82,6 +82,49 @@ fn toml(text: &str) -> Option<bool> {
     Labels(0).deserialize(de).ok()
 }
 
+fn ini(text: &str) -> Option<bool> {
+    use std::collections::BTreeSet;
+    let identifier = |value: &str| {
+        !value.is_empty()
+            && value.len() <= 128
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_. ".contains(&b))
+    };
+    let mut sections = BTreeSet::new();
+    let mut keys = BTreeSet::new();
+    let mut hit = false;
+    let mut assignments = 0;
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with(['#', ';']) {
+            continue;
+        }
+        if let Some(section) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            if !identifier(section)
+                || sections.len() >= 32
+                || !sections.insert(section.to_ascii_lowercase())
+            {
+                return None;
+            }
+            keys.clear();
+            continue;
+        }
+        let (key, value) = line.split_once(['=', ':'])?;
+        let key = key.trim();
+        if sections.is_empty()
+            || !identifier(key)
+            || assignments >= 128
+            || value.trim_start().starts_with(['[', '{', '\'', '"'])
+            || !keys.insert(key.to_ascii_lowercase())
+        {
+            return None;
+        }
+        assignments += 1;
+        hit |= field(key);
+    }
+    (assignments > 0).then_some(hit)
+}
+
 fn result(format: Format, hit: Option<bool>) -> Hint {
     Hint {
         format: if hit.is_some() {
@@ -99,7 +142,7 @@ pub(super) fn detect(text: &str) -> Option<Hint> {
     let mut lines = text
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'));
+        .filter(|l| !l.is_empty() && !l.starts_with(['#', ';']));
     let first = lines.next()?;
     if first.starts_with("export ") {
         return None;
@@ -108,8 +151,11 @@ pub(super) fn detect(text: &str) -> Option<Hint> {
         return None;
     }
     if first.starts_with('[') {
-        if first.ends_with(']') && lines.any(|l| l.contains('=')) {
-            return Some(result(Format::Toml, toml(text)));
+        if first.ends_with(']') && lines.any(|l| l.contains(['=', ':'])) {
+            if let Some(hit) = toml(text) {
+                return Some(result(Format::Toml, Some(hit)));
+            }
+            return Some(result(Format::Ini, ini(text)));
         }
         return None;
     }

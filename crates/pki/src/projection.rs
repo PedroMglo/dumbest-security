@@ -1,11 +1,13 @@
 //! A single synthetic bundle, no cross-bundle identity or trust decisions.
-use crate::{inspect, Refusal};
+use crate::{inspect_input, Refusal, MAX_BUNDLE};
 use chrono::{DateTime, Datelike, SecondsFormat};
 use ds_domain::graph::{
     validate, Confidence, Coverage, Graph, Method, Node, Observation, Relation, Relationship,
     ScanRun, SourceType, ValidatedGraph, ValidationMode,
 };
-use ds_isolation::MemoryGuard;
+use ds_isolation::{MemoryGuard, PipeGuard};
+
+const MAX_CONTEXT: usize = 4096;
 
 fn instant(seconds: i64) -> Result<String, Refusal> {
     DateTime::from_timestamp(seconds, 0)
@@ -17,11 +19,16 @@ fn instant(seconds: i64) -> Result<String, Refusal> {
 /// Construct from parser results only. Public display fields cannot be
 /// supplied by a caller as evidence for a graph.
 pub fn inspect_synthetic_graph(
-    guard: &MemoryGuard,
+    _guard: &MemoryGuard,
     bytes: &[u8],
     observed: i64,
 ) -> Result<ValidatedGraph, Refusal> {
-    project(guard, bytes, observed, None)
+    project(bytes, observed, None)
+}
+
+/// Use an explicit trusted producer and read only synthetic public certificates.
+pub fn inspect_synthetic_pipe(guard: PipeGuard<'_>, observed: i64) -> Option<ValidatedGraph> {
+    project(&guard.read(MAX_BUNDLE)?, observed, None).ok()
 }
 
 #[derive(serde::Deserialize)]
@@ -36,12 +43,31 @@ struct Context {
 /// Each pair contains a positive local ID and a zero-based certificate position.
 /// A store reference carries no assertion of trust or path validation.
 pub fn inspect_synthetic_context(
-    guard: &MemoryGuard,
+    _guard: &MemoryGuard,
     bytes: &[u8],
     observed: i64,
     context: &[u8],
 ) -> Result<ValidatedGraph, Refusal> {
-    if context.len() > 4096 {
+    project(bytes, observed, Some(parse_context(context)?))
+}
+
+/// A JSON header line followed by the corresponding DER or PEM bundle.
+/// All declaration positions are local to the same observation.
+pub fn inspect_synthetic_context_pipe(
+    guard: PipeGuard<'_>,
+    observed: i64,
+) -> Option<ValidatedGraph> {
+    let message = guard.read(MAX_CONTEXT + 1 + MAX_BUNDLE)?;
+    let boundary = message
+        .iter()
+        .take(MAX_CONTEXT + 1)
+        .position(|&b| b == b'\n')?;
+    let context = parse_context(&message[..boundary]).ok()?;
+    project(&message[boundary + 1..], observed, Some(context)).ok()
+}
+
+fn parse_context(context: &[u8]) -> Result<Context, Refusal> {
+    if context.len() > MAX_CONTEXT {
         return Err(Refusal::Size);
     }
     if context.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
@@ -54,17 +80,16 @@ pub fn inspect_synthetic_context(
     if ctx.stores.len() + ctx.deployments.len() > 64 {
         return Err(Refusal::Size);
     }
-    project(guard, bytes, observed, Some(ctx))
+    Ok(ctx)
 }
 
 fn project(
-    guard: &MemoryGuard,
     bytes: &[u8],
     observed: i64,
     context: Option<Context>,
 ) -> Result<ValidatedGraph, Refusal> {
     let at = instant(observed)?;
-    let inventory = inspect(guard, bytes, observed)?;
+    let inventory = inspect_input(bytes, observed)?;
     const DOMAIN: &str = "domain.synthetic";
     const SOURCE: &str = "source.bundle";
     const RUN: &str = "run.bundle";

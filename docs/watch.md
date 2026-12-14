@@ -8,6 +8,8 @@ After a complete pass, file changes are coalesced over 100 ms. The reader maps k
 
 At most 256 directories are watched and at most 16 updates are attempted. Exit 0 means the window elapsed without recorded gaps. Partial coverage, cancellation, a pass limit or outstanding changes at the deadline return 2. Invalid or replaced scopes, subscription failure and unsupported enforcement return 1. Treat missing terminal output as an interrupted session. Deadlines are cooperative during filesystem calls.
 
-External hard-link writes, detached mounts, directory races and changes after the last poll can be missed. Never infer absence or deletion. Resume with a new explicit scan. Durable checkpoints, mount-change tests and coverage of other platforms remain pending.
+With `watch SECONDS DIRECTORY --save ABS_DIR KEY_DIR DOMAIN RUN_PREFIX`, a stable pass records a normal encrypted SQLite scan under `RUN_PREFIX-1`, `RUN_PREFIX-2` and so on. Unchanged directories contribute their previous validated filename evidence. If notifications arrive before emission, `saved_run` is `null` and the worker reconciles again within the bounded window. A fresh watch starts with a full pass and needs a fresh prefix. Watch output excludes filenames. Compare saved runs with `reconcile`.
+
+External hard-link writes, detached mounts, directory races and changes after the last poll can be missed. Never infer absence or deletion. Each saved pass is an evidence snapshot. Persistent kernel checkpoints, mount-change tests and coverage of other platforms remain pending.
 
 The standalone Rust test compares selective updates to independent scans, including changes in multiple directories, cross-directory renames, a symlink, cancellation, root substitution and subscription limits. Unit tests decode synthetic overflow and truncated records. Actual kernel queue exhaustion has not been forced.

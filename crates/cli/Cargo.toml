@@ -9,6 +9,7 @@ publish.workspace = true
 ds-domain.workspace = true
 ds-isolation.workspace = true
 ds-discovery.workspace = true
+ds-pki = { path = "../pki" }
 ds-storage.workspace = true
 ds-sdk.workspace = true
 chrono.workspace = true
@@ -19,3 +20,4 @@ workspace = true
 
 [dev-dependencies]
 libc.workspace = true
+rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }

@@ -4,7 +4,10 @@
 //! network, locator, raw names, serials, public keys or fingerprints in output.
 mod projection;
 use ds_isolation::MemoryGuard;
-pub use projection::{inspect_synthetic_context, inspect_synthetic_graph};
+pub use projection::{
+    inspect_synthetic_context, inspect_synthetic_context_pipe, inspect_synthetic_graph,
+    inspect_synthetic_pipe,
+};
 use serde::Serialize;
 use x509_parser::{
     certification_request::X509CertificationRequest,
@@ -217,6 +220,10 @@ fn project(der: &[&[u8]], at: i64) -> Result<Inventory, Refusal> {
 
 /// Single DER certificate or strict certificate-only PEM bundle.
 pub fn inspect(_guard: &MemoryGuard, input: &[u8], at: i64) -> Result<Inventory, Refusal> {
+    inspect_input(input, at)
+}
+
+fn inspect_input(input: &[u8], at: i64) -> Result<Inventory, Refusal> {
     if input.is_empty() || input.len() > MAX_BUNDLE {
         return Err(Refusal::Size);
     }

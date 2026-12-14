@@ -19,7 +19,10 @@ fn main() -> std::process::ExitCode {
             "Experimental offline metadata CLI. Synthetic inputs only.
   doctor
   profiles
-  watch SECONDS DIRECTORY
+  synthetic-format  (anonymous stdin pipe, up to 8192 bytes)
+  synthetic-pki RFC3339 overview|catalog|find|plan|timeline|lineage|impact|impact-diff|review [QUERY_ARGS...]
+  synthetic-pki-context RFC3339 QUERY [QUERY_ARGS...]  (JSON header line, then public bundle)
+  watch SECONDS DIRECTORY [--save ABS_DIR KEY_DIR DOMAIN RUN_PREFIX]
   init-key KEY_DIR
   assign ABS_DIR KEY_DIR DOMAIN RUN OCC EVENT PRIOR ASSET VERSION EFFECTIVE_AT
   members ABS_DIR KEY_DIR DOMAIN ASSET RFC3339 [--through N] [--after N]
@@ -88,45 +91,66 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         return std::process::ExitCode::SUCCESS;
     }
     if cmd == "watch" {
-        use ds_discovery::watch::{follow, End};
+        use ds_discovery::watch::{follow_reports, End, MAX_PASSES};
         use std::io::Write;
         let Some(seconds) = args.next().and_then(|n| n.to_str()?.parse().ok()) else {
             return error("invalid_watch");
         };
-        let Some(path) = args.next() else {
+        let Some(path) = args.next().map(PathBuf::from) else {
             return error("invalid_watch");
         };
-        if args.next().is_some() {
-            return error("invalid_watch");
-        }
+        let save = match args.next() {
+            None => None,
+            Some(flag) if flag == "--save" => {
+                let Some(selection) = catalog::Selection::parse(&mut args) else {
+                    return error("invalid_catalog_request");
+                };
+                if args.next().is_some() || selection.watch_run(MAX_PASSES).is_none() {
+                    return error("invalid_catalog_request");
+                }
+                if !selection.separate(std::slice::from_ref(&path)) {
+                    return error("unsafe_catalog_scope");
+                }
+                Some(selection)
+            }
+            _ => return error("invalid_watch"),
+        };
         let Ok(guard) = ds_isolation::OfflineGuard::enter() else {
             return error("offline_guard_unavailable");
         };
         let Ok(cwd) = std::env::current_dir() else {
             return error("invalid_working_directory");
         };
-        let roots = normalize(std::path::Path::new(&path), &cwd).filter(|p| !denied(p));
-        if guard.restrict_scan(roots, None).is_err() {
+        let roots = normalize(&path, &cwd).filter(|p| !denied(p));
+        if guard
+            .restrict_scan(roots, save.as_ref().map(catalog::Selection::directories))
+            .is_err()
+        {
             return error("scan_isolation_unavailable");
         }
         let Ok(cancel) = ds_isolation::cancellation_flag() else {
             return error("cancellation_unavailable");
         };
         let mut output = std::io::stdout().lock();
-        let result = follow(
-            &guard,
-            std::path::Path::new(&path),
-            seconds,
-            cancel,
-            |event| {
-                writeln!(
-                    output,
-                    "{}",
-                    serde_json::json!({"schema_version":1,"update":event})
-                )?;
-                output.flush()
-            },
-        );
+        let result = follow_reports(&guard, &path, seconds, cancel, |event, report, started| {
+            let mut row = serde_json::json!({"schema_version":1,"update":event});
+            if let Some(base) = &save {
+                row["saved_run"] = if event.changed_during_scan {
+                    serde_json::Value::Null
+                } else {
+                    let (selection, id) = base
+                        .watch_run(event.pass)
+                        .ok_or(std::io::ErrorKind::InvalidInput)?;
+                    let started = chrono::DateTime::<chrono::Utc>::from(started).to_rfc3339();
+                    selection
+                        .save(&guard, report, &started, std::slice::from_ref(&path), true)
+                        .map_err(std::io::Error::other)?;
+                    serde_json::json!(id)
+                };
+            }
+            writeln!(output, "{row}")?;
+            output.flush()
+        });
         let Ok(end) = result else {
             return error("watch_refused");
         };
@@ -164,11 +188,56 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         );
         return std::process::ExitCode::SUCCESS;
     }
+    if cmd == "synthetic-format" {
+        use ds_discovery::formats::{classify_synthetic_pipe, RULE_VERSION};
+        if args.next().is_some() {
+            return error("invalid_format_request");
+        }
+        let Ok(guard) = ds_isolation::OfflineGuard::enter() else {
+            return error("offline_guard_unavailable");
+        };
+        let Some(hint) = guard
+            .restrict_to_snapshot_pipe()
+            .ok()
+            .and_then(classify_synthetic_pipe)
+        else {
+            return error("format_input_refused");
+        };
+        println!(
+            "{}",
+            serde_json::json!({"rule_version": RULE_VERSION, "hint": hint})
+        );
+        return std::process::ExitCode::SUCCESS;
+    }
     if let Some(
-        command @ ("assign" | "members" | "identity-events" | "overview" | "reconcile" | "timeline"
-        | "events" | "annotate" | "reviews" | "from-snapshot" | "snapshot" | "identity"
-        | "trace" | "plan" | "find" | "catalog" | "lineage" | "review" | "impact"
-        | "impact-diff" | "demo" | "verify" | "copy" | "coverage" | "history" | "diff"),
+        command @ ("assign"
+        | "members"
+        | "identity-events"
+        | "overview"
+        | "reconcile"
+        | "timeline"
+        | "events"
+        | "annotate"
+        | "reviews"
+        | "from-snapshot"
+        | "snapshot"
+        | "identity"
+        | "trace"
+        | "plan"
+        | "find"
+        | "catalog"
+        | "lineage"
+        | "review"
+        | "impact"
+        | "impact-diff"
+        | "demo"
+        | "synthetic-pki"
+        | "synthetic-pki-context"
+        | "verify"
+        | "copy"
+        | "coverage"
+        | "history"
+        | "diff"),
     ) = cmd.to_str()
     {
         let Ok(guard) = ds_isolation::OfflineGuard::enter() else {

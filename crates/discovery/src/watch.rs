@@ -1,7 +1,7 @@
 //! Short-lived metadata watch. Kernel events are invalidations only. Never
 //! use an event name as a path or infer file identity from rename cookies.
 use super::{denied, linux, normalize, Limits};
-use ds_domain::coverage::Summary;
+use ds_domain::{coverage::Summary, Candidate, ScanReport};
 use ds_isolation::OfflineGuard;
 use serde::Serialize;
 use std::{
@@ -19,7 +19,7 @@ use std::{
 };
 
 const MAX_DIRECTORIES: usize = 256;
-const MAX_PASSES: u32 = 16;
+pub const MAX_PASSES: u32 = 16;
 const INTERVAL: Duration = Duration::from_millis(100);
 const MASK: u32 = libc::IN_ATTRIB
     | libc::IN_MODIFY
@@ -40,6 +40,7 @@ struct Counts {
     unknown: u64,
     path_bytes: usize,
     logical: u64,
+    candidates: Vec<Candidate>,
 }
 struct Directory {
     device: u64,
@@ -155,6 +156,13 @@ impl Subscriptions {
             counts.unknown += 1;
         }
     }
+    pub(super) fn remember(&mut self, path: &Path, candidate: &Candidate) {
+        if let Some(dir) = path.parent().and_then(|p| self.dirs.get_mut(p)) {
+            dir.counts.candidates.push(candidate.clone());
+        } else {
+            self.failed = true;
+        }
+    }
     pub(super) fn add(&mut self, dir: &File, path: &Path) -> io::Result<bool> {
         if let Some(active) = &self.refreshing {
             self.verify(dir, path)?;
@@ -194,7 +202,7 @@ impl Subscriptions {
         dirty: &Batch,
         end: Instant,
         cancel: &AtomicBool,
-    ) -> Option<(Summary, u64)> {
+    ) -> Option<(ScanReport, u64)> {
         if dirty.overflow || dirty.rebuild || dirty.changed.is_empty() {
             return None;
         }
@@ -230,23 +238,33 @@ impl Subscriptions {
             self.refreshing = None;
             checked += report.visited;
         }
-        let mut summary = Summary::from_scan(&ds_domain::ScanReport::default())?;
+        let mut report = ScanReport::default();
         let mut path_bytes = 0;
         let mut logical = 0u64;
         for dir in self.dirs.values() {
             let c = &dir.counts;
-            summary.visited += c.files + 1;
-            summary.regular_file_visits += c.files;
-            summary.unmatched_regular_file_visits += c.unknown;
-            summary.unique_candidates += c.files - c.unknown;
+            report.visited += c.files + 1;
+            report.regular_file_visits += c.files;
+            report.unmatched_regular_file_visits += c.unknown;
             path_bytes += c.path_bytes;
             logical = logical.checked_add(c.logical)?;
         }
-        (summary.valid()
-            && summary.visited <= limits.entries
-            && path_bytes <= linux::PATH_BUDGET
-            && logical <= limits.logical_bytes)
-            .then_some((summary, checked))
+        if report.visited > limits.entries
+            || path_bytes > linux::PATH_BUDGET
+            || logical > limits.logical_bytes
+        {
+            return None;
+        }
+        for dir in self.dirs.values() {
+            report
+                .candidates
+                .extend(dir.counts.candidates.iter().cloned());
+        }
+        if report.candidates.len() > limits.candidates {
+            return None;
+        }
+        report.normalize();
+        report.structurally_valid().then_some((report, checked))
     }
     fn pending(&mut self) -> io::Result<Batch> {
         let mut batch = Batch::default();
@@ -309,6 +327,18 @@ pub fn follow(
     cancel: &AtomicBool,
     mut emit: impl FnMut(Update) -> io::Result<()>,
 ) -> io::Result<End> {
+    follow_reports(guard, dir, seconds, cancel, |update, _, _| emit(update))
+}
+
+/// Local catalog consumers may persist the original metadata evidence. The
+/// ordinary watch output still contains only aggregate coverage.
+pub fn follow_reports(
+    guard: &OfflineGuard,
+    dir: &Path,
+    seconds: u32,
+    cancel: &AtomicBool,
+    mut emit: impl FnMut(Update, &ScanReport, std::time::SystemTime) -> io::Result<()>,
+) -> io::Result<End> {
     if !(1..=60).contains(&seconds) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -322,6 +352,7 @@ pub fn follow(
     let mut watches = Subscriptions::new(&root, &path)?;
     let mut reusable = false;
     for pass in 1..=MAX_PASSES {
+        let start = std::time::SystemTime::now();
         if cancel.load(Ordering::Relaxed) {
             return Ok(End::Cancelled);
         }
@@ -336,7 +367,7 @@ pub fn follow(
             None
         };
         let selective = refreshed.is_some();
-        let (coverage, entries_checked) = if let Some(values) = refreshed {
+        let (report, entries_checked) = if let Some(values) = refreshed {
             values
         } else {
             if pass > 1 {
@@ -359,24 +390,27 @@ pub fn follow(
                 Some(&mut watches),
             )
             .map_err(|_| io::ErrorKind::PermissionDenied)?;
-            (
-                Summary::from_scan(&report).ok_or(io::ErrorKind::InvalidData)?,
-                report.visited,
-            )
+            let checked = report.visited;
+            (report, checked)
         };
+        let coverage = Summary::from_scan(&report).ok_or(io::ErrorKind::InvalidData)?;
         unchanged(guard, &path, &root)?;
         reusable = coverage.complete_within_requested_scope;
         partial |= !coverage.complete_within_requested_scope;
         let pending = watches.pending()?;
-        emit(Update {
-            pass,
-            directories: watches.dirs.len(),
-            selective,
-            entries_checked,
-            overflow_or_saturation: dirty.overflow,
-            changed_during_scan: pending.dirty,
-            coverage,
-        })?;
+        emit(
+            Update {
+                pass,
+                directories: watches.dirs.len(),
+                selective,
+                entries_checked,
+                overflow_or_saturation: dirty.overflow,
+                changed_during_scan: pending.dirty,
+                coverage,
+            },
+            &report,
+            start,
+        )?;
         if cancel.load(Ordering::Relaxed) {
             return Ok(End::Cancelled);
         }
