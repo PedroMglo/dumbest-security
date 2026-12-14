@@ -59,6 +59,24 @@ fn main() {
             ));
             return;
         }
+        Some("--scan-scope") => {
+            let root = std::env::current_dir().unwrap();
+            let inside = root.join("selected");
+            let outside = root.join("unselected");
+            let guard = OfflineGuard::enter().unwrap();
+            guard.restrict_scan([inside.clone()], None).unwrap();
+            assert_eq!(std::fs::read_dir(&inside).unwrap().count(), 1);
+            for result in [
+                std::fs::read_dir(outside).unwrap_err(),
+                std::fs::File::open(inside.join("fixture")).unwrap_err(),
+                std::fs::File::create(inside.join("write")).unwrap_err(),
+                std::fs::remove_file(inside.join("fixture")).unwrap_err(),
+            ] {
+                assert_eq!(result.raw_os_error(), Some(libc::EACCES));
+            }
+            probe();
+            return;
+        }
         _ => {}
     }
     if std::env::args().any(|x| x == "--child") {
@@ -241,5 +259,15 @@ fn check_inherited_stdio() {
     probe(file.into(), "--reject-stdio");
     let socket: OwnedFd = std::os::unix::net::UnixDatagram::unbound().unwrap().into();
     probe(socket.into(), "--reject-stdio");
+    fs::create_dir(dir.join("selected")).unwrap();
+    fs::create_dir(dir.join("unselected")).unwrap();
+    File::create_new(dir.join("selected/fixture")).unwrap();
+    assert!(Command::new(&exe)
+        .env_clear()
+        .arg("--scan-scope")
+        .current_dir(&dir)
+        .status()
+        .unwrap()
+        .success());
     fs::remove_dir_all(dir).unwrap();
 }

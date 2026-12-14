@@ -37,7 +37,7 @@ Check both exit statuses when piping. A partial scan may still have been stored.
 
 ## Reading a projection
 
-The standalone `from-snapshot` command requires an anonymous stdin pipe. Before reading any projection bytes it installs the worker resource limits and a second Seccomp filter. Reads are limited to stdin, writes to stdout and stderr. The allocator can request private non-executable anonymous mappings. The filter denies file opens, new descriptors, file-backed mappings, network and process creation. This policy is separate from the stricter in-memory parser filter. A stalled producer can cause the reader to time out. Treat missing output or a failed process as an incomplete query. The policy cannot prevent a trusted launcher from forwarding output.
+The broker applies an empty Landlock filesystem ruleset after selecting its Unix peer. The standalone `from-snapshot` command requires an anonymous stdin pipe. Before reading any projection bytes it installs resource limits, an empty Landlock filesystem ruleset and a second Seccomp filter. Reads are limited to stdin, writes to stdout and stderr. The allocator can request private non-executable anonymous mappings. The filter denies file opens, new descriptors, file-backed mappings, network and process creation. A stalled producer can cause the reader to time out. Treat missing output or a failed process as an incomplete query. The policy cannot prevent a trusted launcher from forwarding output.
 
 ## Privilege checks and shared contract
 

@@ -108,6 +108,7 @@ pub use local::{cancellation_flag, pin_postgres_endpoint};
 /// kernel-pinned Unix stream and before accepting any metadata or protocol bytes.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub fn seal_postgres_worker() -> Result<(), GuardError> {
+    landlock::deny_filesystem()?;
     linux::connected_only()
 }
 
@@ -146,6 +147,7 @@ impl OfflineGuard {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     pub fn restrict_to_memory(self) -> Result<MemoryGuard, GuardError> {
         linux::bound_worker()?;
+        self.deny_filesystem()?;
         // Seed the standard library per-thread hash state before sealing.
         // Parsers create maps only after the filter denies getrandom and all IO.
         let _seed = std::collections::hash_map::RandomState::new();
@@ -162,6 +164,7 @@ impl OfflineGuard {
             return Err(GuardError::StartupDescriptors);
         }
         linux::bound_worker()?;
+        self.deny_filesystem()?;
         let _seed = std::collections::hash_map::RandomState::new();
         linux::snapshot_pipe()
     }

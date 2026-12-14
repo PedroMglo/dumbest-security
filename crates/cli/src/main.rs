@@ -102,6 +102,13 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
         let Ok(guard) = ds_isolation::OfflineGuard::enter() else {
             return error("offline_guard_unavailable");
         };
+        let Ok(cwd) = std::env::current_dir() else {
+            return error("invalid_working_directory");
+        };
+        let roots = normalize(std::path::Path::new(&path), &cwd).filter(|p| !denied(p));
+        if guard.restrict_scan(roots, None).is_err() {
+            return error("scan_isolation_unavailable");
+        }
         let Ok(cancel) = ds_isolation::cancellation_flag() else {
             return error("cancellation_unavailable");
         };
@@ -278,6 +285,18 @@ Exit 0 for success, 2 for incomplete scans, 1 for refusal or error."
             "max_seconds":limits.time.as_secs_f64(),"targets":records})
         );
         return std::process::ExitCode::SUCCESS;
+    }
+    let Ok(cwd) = std::env::current_dir() else {
+        return error("invalid_working_directory");
+    };
+    let roots = targets
+        .iter()
+        .filter_map(|p| normalize(p, &cwd))
+        .filter(|p| !denied(p));
+    match guard.restrict_scan(roots, save.as_ref().map(catalog::Selection::directories)) {
+        Ok(()) => {}
+        Err(ds_isolation::GuardError::MountPolicy) => return error("catalog_unavailable"),
+        Err(_) => return error("scan_isolation_unavailable"),
     }
     let Ok(cancel) = ds_isolation::cancellation_flag() else {
         return error("cancellation_unavailable");

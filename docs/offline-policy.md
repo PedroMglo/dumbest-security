@@ -18,6 +18,8 @@ Use the native binary from a trusted local checkout on Linux x86_64 with a compa
 
 The scanner reads Linux mount metadata and rejects known network/unknown filesystems before accessing requested paths and nested entries. This is a conservative mount-type allowlist, not proof of physical locality. The mount policy and descriptor guard are defense in depth; no actual secret values are read by this metadata-only scanner.
 
+`scan` and `watch` require Landlock ABI 3 or newer. The ruleset allows directory enumeration below pinned scan roots. It denies opening regular files in the scan scope for reading or writing. `scan --save` grants the necessary file access to the separately checked private catalog and key directories. Landlock does not mediate all metadata operations. The walker still enforces the mount policy and checks opened handles. The sealed computation and projection workers apply a ruleset with no filesystem exceptions before their final Seccomp filter.
+
 ## Limits and production gates
 
 Trusted OS/kernel, library loader, local checkout, dependencies, caller and storage configuration are prerequisites. Do not run from remote/synchronized storage or pipe stdout into another process that transmits it. A local block filesystem may be remotely backed, an overlay may contain nonlocal layers, sync agents may copy apparently local files, and another privileged process may change mounts. The program cannot prevent these host-level actions. It cannot retroactively protect data already accessed by a compromised host or external application. No absolute zero-leak claim.

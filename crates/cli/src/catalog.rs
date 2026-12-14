@@ -36,6 +36,10 @@ pub struct Selection {
 }
 
 impl Selection {
+    pub fn directories(&self) -> (&std::path::Path, &std::path::Path) {
+        (&self.dir, &self.keys)
+    }
+
     pub fn parse(args: &mut impl Iterator<Item = OsString>) -> Option<Self> {
         let dir = PathBuf::from(args.next()?);
         let keys = PathBuf::from(args.next()?);

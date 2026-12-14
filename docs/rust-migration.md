@@ -28,7 +28,7 @@ The prior implementation remains available in Git history at 6300bc2. The follow
 
 openat2 restricts each component and prevents descendant mount crossings, including bind mounts. statx checks the mount ID of each opened handle against the startup table. Explicit local mount roots remain selectable. A pinned directory can be moved during traversal. A privileged concurrent remount, reused mount ID, malicious host, remote backing or a sync agent remains outside the guarantee. Directory iteration uses trusted procfs. Cancellation is cooperative. Output pipes and terminals require a trusted caller. This does not constitute a complete filesystem sandbox.
 
-Repeat on a dedicated Linux machine, including adversarial concurrent bind mounts, automounts, inherited channels, unavailable filters, resource exhaustion and independently reviewed worker confinement. The development environment returned ENOSYS for the Landlock ABI probe. No Landlock protection is claimed. Content scanning of user files remains disabled.
+The original Cloud environment returned ENOSYS for the Landlock ABI probe. Fedora reported ABI 11 and the scoped worker test exercised directory enumeration, sibling refusal, file read/write refusal and socket denial. Concurrent bind mounts, automounts, resource exhaustion and independent confinement review remain release gates. Content scanning of user files remains disabled.
 
 ## Worker readiness probe
 
