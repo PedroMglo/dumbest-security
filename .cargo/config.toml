@@ -1,0 +1,3 @@
+# No dependency fetching from this project, including builds/tests.
+[net]
+offline = true

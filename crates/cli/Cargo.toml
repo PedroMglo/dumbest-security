@@ -1,0 +1,23 @@
+[package]
+name = "dumbest-security"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ds-domain.workspace = true
+ds-isolation.workspace = true
+ds-discovery.workspace = true
+ds-pki = { path = "../pki" }
+ds-storage.workspace = true
+ds-sdk.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+libc.workspace = true
+rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }

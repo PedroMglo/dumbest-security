@@ -1,0 +1,42 @@
+[package]
+name = "ds-discovery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ds-domain.workspace = true
+ds-isolation.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml = { version = "1", default-features = false, features = ["std","parse","serde"] }
+yaml-rust2 = { version = "0.13.2", default-features = false }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "scope"
+harness = false
+
+[[bench]]
+name = "inventory"
+harness = false
+
+[[test]]
+name = "formats"
+harness = false
+
+[[bench]]
+name = "formats"
+harness = false
+
+[[test]]
+name = "watch"
+harness = false
+
+[[bench]]
+name = "scale"
+harness = false

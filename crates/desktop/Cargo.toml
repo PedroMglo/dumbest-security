@@ -1,0 +1,21 @@
+[package]
+name = "ds-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ds-sdk.workspace = true
+egui = { version = "0.31", default-features = false, features = ["default_fonts"] }
+
+[dev-dependencies]
+ds-domain.workspace = true
+ds-isolation.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "offline_view"
+harness = false

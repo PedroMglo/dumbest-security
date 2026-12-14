@@ -1,8 +1,3 @@
-__pycache__/
-*.py[cod]
-.venv/
-.pytest_cache/
-.coverage
 .env
 .env.*
 *.kdbx
@@ -11,8 +6,15 @@ __pycache__/
 *.p12
 *.pfx
 *.sqlite
+*.sqlite-*
+*.sqlite3-*
+*.db-*
 *.sqlite3
 *.db
 reports/
 dist/
 build/
+
+# Rust local build output
+/target/
+.ds-synthetic-pg-*/

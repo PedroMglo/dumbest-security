@@ -12,23 +12,20 @@ ADR-007 (rust-storage-architecture.md) supersedes the blanket database prohibiti
 4. **No secret material leaves the trusted source adapter.** No raw values in persisted output, including logs, test artifacts, exception diagnostics or prompts. Paths, graph, fingerprints and metadata are sensitive too. No automatic exports. A future multi-host feature may only be explicitly user-approved, encrypted, integrity-checked offline bundles transferred manually; it must never transport raw secrets and may be disabled entirely. No network sync.
 5. **Offline builds and validation.** Use verified, locally pre-provisioned toolchains and dependencies, with hashes and licenses reviewed. No package downloads at runtime or test time. Hosted Actions workflow removed. GitHub stores source and synthetic fixtures only; publishing code is an explicitly authorized development operation, not a feature of the application.
 
-## Legacy reference implementation (migration evidence only)
+## Linux reference implementation
 
-Start from a trusted local checkout with `python3 -E -S -B -m dumbest_security scan ...`. -E ignores Python environment options, -S disables site startup, -B avoids bytecode writes. Linux and a locally installed compatible libseccomp.so.2 are required; no silent fallback. The kernel filter is installed before scanning or plan generation and inherited across exec. It denies IPv4, IPv6, Unix sockets, socket operations, io_uring and selected alternate FD/namespace paths. An inherited socket, nonlocal file descriptor or threaded startup causes refusal. Unsupported platforms or filter failures cause scan refusal.
+Use the native binary from a trusted local checkout on Linux x86_64 with a compatible libseccomp.so.2. The dynamic loader refuses startup without this library. The kernel filter is installed before scanning or plan generation and inherited across exec. It denies IPv4, IPv6, Unix sockets, socket operations, io_uring and selected alternate FD/namespace paths. An inherited socket, nonlocal file descriptor or threaded startup causes refusal. Unsupported platforms or filter failures cause scan refusal.
 
 The scanner reads Linux mount metadata and rejects known network/unknown filesystems before accessing requested paths and nested entries. This is a conservative mount-type allowlist, not proof of physical locality. The mount policy and descriptor guard are defense in depth; no actual secret values are read by this metadata-only scanner.
 
+`scan` and `watch` require Landlock ABI 3 or newer. The ruleset allows directory enumeration below pinned scan roots. It denies opening regular files in the scan scope for reading or writing. `scan --save` grants the necessary file access to the separately checked private catalog and key directories. Landlock does not mediate all metadata operations. The walker still enforces the mount policy and checks opened handles. The sealed computation and projection workers apply a ruleset with no filesystem exceptions before their final Seccomp filter.
+
 ## Limits and production gates
 
-Trusted OS/kernel, interpreter, library loader, local checkout, dependencies, caller and storage configuration are prerequisites. Do not run from remote/synchronized storage or pipe stdout into another process that transmits it. A local block filesystem may be remotely backed, an overlay may contain nonlocal layers, sync agents may copy apparently local files, and another privileged process may change mounts. The program cannot prevent these host-level actions. It cannot retroactively protect data already accessed by a compromised host or external application. No absolute zero-leak claim.
+Trusted OS/kernel, library loader, local checkout, dependencies, caller and storage configuration are prerequisites. Do not run from remote/synchronized storage or pipe stdout into another process that transmits it. A local block filesystem may be remotely backed, an overlay may contain nonlocal layers, sync agents may copy apparently local files, and another privileged process may change mounts. The program cannot prevent these host-level actions. It cannot retroactively protect data already accessed by a compromised host or external application. No absolute zero-leak claim.
 
 Before content-reading connectors or persistent catalog are production-enabled, require a dedicated isolated worker, audited filesystem confinement (including mount races), no inherited data channels, restrictive local storage/permissions, explicit export controls, synthetic canary tests, adversarial egress tests and independent review. Other OSes require equivalent kernel-level isolation or remain unsupported. No external plugin, UI, or dependency may weaken these requirements.
 
-## Legacy local verification (Rust parity pending)
+## Local verification
 
-From a trusted checkout on Linux with pre-provisioned Python and libseccomp:
-
-    python3 -E -S -B -m unittest discover -s tests -p test_offline.py -v
-    python3 -E -S -B -m unittest discover -s tests -p test_scanner.py -v
-
-Schema validation additionally needs a trusted, pre-provisioned local jsonschema installation. The existing contract tests report skipped if it is not available; a complete release gate must require them. Do not install dependencies online for these commands. All fixtures are synthetic. Do not run tests against real credential files.
+Follow the [Rust migration and regression checks](rust-migration.md). Contract validation runs with the workspace tests using a pre-provisioned dev dependency. All fixtures must be synthetic.
