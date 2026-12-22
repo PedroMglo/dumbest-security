@@ -1,4 +1,4 @@
-//! Prepare and select the corrected SQLCipher source for the pinned native build.
+//! Verify and select the pinned upstream SQLCipher source for the native build.
 #![forbid(unsafe_code)]
 #[path = "sqlcipher-build-inputs.rs"]
 mod inputs;
@@ -32,14 +32,14 @@ fn prepare(source: &Path, destination: &Path) -> Result<()> {
     if !source.is_absolute()
         || !source
             .canonicalize()?
-            .ends_with(Path::new(inputs::PACKAGE).join("sqlcipher"))
+            .ends_with(Path::new(inputs::SOURCE_PACKAGE).join("sqlcipher"))
         || !destination.is_absolute()
         || !fs::symlink_metadata(destination)?.is_dir()
     {
         return Err("expected the pinned SQLCipher source and a private build directory".into());
     }
     for (name, digest) in [
-        ("sqlite3.c", inputs::UPSTREAM_C),
+        (inputs::AMALGAMATION, inputs::UPSTREAM_C),
         ("sqlite3.h", inputs::HEADER),
     ] {
         let source = source.join(name);
@@ -48,29 +48,13 @@ fn prepare(source: &Path, destination: &Path) -> Result<()> {
         io::copy(&mut File::open(source)?, &mut File::create_new(&target)?)?;
         require_digest(&target, digest)?;
     }
-    let mut patch = Command::new("/usr/bin/patch")
-        .args([
-            "--batch",
-            "--forward",
-            "--fuzz=0",
-            "--strip=1",
-            "--no-backup-if-mismatch",
-        ])
-        .current_dir(destination)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let sent = patch
-        .stdin
-        .take()
-        .ok_or("missing patch input")?
-        .write_all(inputs::PATCH);
-    if !patch.wait()?.success() || sent.is_err() {
-        return Err("could not apply the pinned SQLCipher correction".into());
-    }
-    require_digest(&destination.join("sqlite3.c"), inputs::CORRECTED_C)?;
-    println!("{}", inputs::MARKER);
+    File::create_new(destination.join("sqlcipher-build-inputs.rs"))?.write_all(inputs::PROFILE)?;
+    println!(
+        "{} {} · {}",
+        inputs::SOURCE_NAME,
+        inputs::SOURCE_VERSION,
+        inputs::SOURCE_ID
+    );
     Ok(())
 }
 
@@ -93,27 +77,37 @@ fn main() -> Result<()> {
     let mut command = Command::new(compiler);
     for argument in args {
         if Path::new(&argument).ends_with("sqlcipher/sqlite3.c") {
+            return Err("legacy SQLCipher sources are unsupported by this profile".into());
+        }
+        if Path::new(&argument).ends_with(Path::new("sqlcipher").join(inputs::AMALGAMATION)) {
             let original = fs::canonicalize(&argument)?;
-            if !original.ends_with(Path::new(inputs::PACKAGE).join("sqlcipher/sqlite3.c")) {
+            if !original.ends_with(
+                Path::new(inputs::SOURCE_PACKAGE)
+                    .join("sqlcipher")
+                    .join(inputs::AMALGAMATION),
+            ) {
                 return Err("unsupported SQLCipher source version".into());
             }
-            let patched = env::var_os("DS_PATCHED_SQLCIPHER_SOURCE")
-                .ok_or("prepared SQLCipher source is required")?;
-            let patched = PathBuf::from(patched);
-            if !patched.is_absolute() || !patched.ends_with("sqlite3.c") {
+            let prepared = env::var_os("DS_VERIFIED_SQLCIPHER_SOURCE")
+                .ok_or("verified SQLCipher source is required")?;
+            let prepared = PathBuf::from(prepared);
+            if !prepared.is_absolute() || !prepared.ends_with(inputs::AMALGAMATION) {
                 return Err("invalid prepared SQLCipher source".into());
             }
             require_digest(&original, inputs::UPSTREAM_C)?;
-            require_digest(&patched, inputs::CORRECTED_C)?;
-            require_digest(&patched.with_extension("h"), inputs::HEADER)?;
-            let directory = patched
+            require_digest(&prepared, inputs::UPSTREAM_C)?;
+            require_digest(&prepared.with_file_name("sqlite3.h"), inputs::HEADER)?;
+            let directory = prepared
                 .parent()
                 .ok_or("missing prepared source directory")?;
             let mut remap = std::ffi::OsString::from("-ffile-prefix-map=");
             remap.push(directory);
-            remap.push(format!("=/build/cargo/{}/sqlcipher", inputs::PACKAGE));
+            remap.push(format!(
+                "=/build/cargo/{}/sqlcipher",
+                inputs::SOURCE_PACKAGE
+            ));
             command.arg(remap);
-            command.arg(patched);
+            command.arg(prepared);
         } else {
             command.arg(argument);
         }

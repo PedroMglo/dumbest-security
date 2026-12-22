@@ -56,6 +56,17 @@ pub struct SqliteGraphCatalog {
 }
 
 impl SqliteGraphCatalog {
+    /// Persistent test fixtures must include the same domain binding as disk catalogs.
+    #[cfg(test)]
+    fn bind_test_domain(&self) {
+        self.connection
+            .execute_batch(include_str!("../../../migrations/sqlite/0003_domain.sql"))
+            .unwrap();
+        self.connection
+            .execute("INSERT INTO catalog_domain VALUES(1,?1)", [&self.domain])
+            .unwrap();
+    }
+
     pub fn in_memory(domain: &str, mode: ValidationMode) -> Result<Self, StorageError> {
         // Reuse the same domain-ID validator as graph ingestion.
         graph::validate(

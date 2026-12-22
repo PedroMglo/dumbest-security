@@ -28,6 +28,11 @@ pub fn show_occurrence_format_review(ctx: &egui::Context, page: &Page) {
             });
         });
         ui.horizontal_wrapped(|ui| {
+            ui.label(if page.is_synthetic() {
+                "Source: synthetic fixture"
+            } else {
+                "Source: local catalog"
+            });
             ui.label(format!(
                 "Capture {} · {}",
                 page.capture.sequence, page.capture.completed_at

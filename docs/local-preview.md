@@ -27,11 +27,11 @@ mkdir -p .build dist
 evidence="$(mktemp -d "$PWD/dist/build-evidence.XXXXXX")"
 sqlcipher_build="$(mktemp -d "$PWD/.build/sqlcipher-preview.XXXXXX")"
 sqlcipher_original="$(find "$cargo_cache_root/registry/src" \
-  -path '*/libsqlite3-sys-0.38.2/sqlcipher/sqlite3.c' -print -quit)"
+  -path '*/sqlcipher-src-421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2/sqlcipher/sqlcipher.c' -print -quit)"
 test -f "$sqlcipher_original"
 rustc --edition=2021 -D warnings tools/sqlcipher-cc.rs -o "$sqlcipher_build/sqlcipher-cc"
-"$sqlcipher_build/sqlcipher-cc" --prepare "${sqlcipher_original%/sqlite3.c}" "$sqlcipher_build"
-CC="$sqlcipher_build/sqlcipher-cc" DS_PATCHED_SQLCIPHER_SOURCE="$sqlcipher_build/sqlite3.c" \
+"$sqlcipher_build/sqlcipher-cc" --prepare "${sqlcipher_original%/sqlcipher.c}" "$sqlcipher_build"
+CC="$sqlcipher_build/sqlcipher-cc" DS_VERIFIED_SQLCIPHER_SOURCE="$sqlcipher_build/sqlcipher.c" \
   cargo build --release --bins --offline --locked \
   -p dumbest-security -p ds-desktop -p ds-pg-store --features ds-desktop/native-window \
   --message-format=json > "$evidence/build.jsonl"
@@ -48,7 +48,7 @@ install -Dm644 crates/desktop/assets/org.dumbestsecurity.Desktop.desktop \
   "$prefix/share/applications/org.dumbestsecurity.Desktop.desktop"
 share="$prefix/share/dumbest-security"
 install -d "$share/migrations/postgres"
-install -m644 SECURITY.md Cargo.lock tools/sqlcipher-4.14.0-integrity-offset.patch "$share"
+install -m644 SECURITY.md Cargo.lock tools/sqlcipher-build-inputs.rs "$share"
 install -m644 migrations/postgres/*.sql "$share/migrations/postgres"
 ~~~
 
@@ -79,7 +79,7 @@ cargo run --offline --locked -p ds-preview-sbom -- \
 
 The inventory binds each staged executable to its compiler artifact and SHA-256 digest. It lists the Cargo packages observed in the build, their compiled features, the declared license text and the checksums of the locked registry archives. Edges between observed Cargo packages include normal and build dependencies. Procedural macros and other build inputs appear in the inventory as well.
 
-Native entries record the direct ELF `NEEDED` library names for each executable and the Wayland keyboard library opened at runtime. The `libsqlite3-sys` entry retains the registry archive checksum and adds the original and corrected native source digests, the header digest and the staged patch digest. It records that WAL support is compiled out. The generator requires the reviewed patch, the corrected SQLCipher compile option and `OMIT_WAL` in the staged CLI. SONAME entries describe runtime requirements. The system package versions and the transitive native library closure depend on the target host. PostgreSQL and the Wayland compositor run as separate services. Review native packages and redistribution terms before distribution.
+Native entries record the direct ELF `NEEDED` library names for each executable and the Wayland keyboard library opened at runtime. The `sqlcipher-src` entry retains the registry archive checksum and adds the verified amalgamation and header digests, native source ID and staged source-profile digest. It records that WAL support is compiled out. The generator requires the reviewed profile, exact SQLCipher source ID, `HAS_CODEC` and `OMIT_WAL` in the staged CLI. SONAME entries describe runtime requirements. The system package versions and the transitive native library closure depend on the target host. PostgreSQL and the Wayland compositor run as separate services. Review native packages and redistribution terms before distribution.
 
 ## Archive the verified preview
 

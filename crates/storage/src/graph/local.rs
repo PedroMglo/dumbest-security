@@ -414,10 +414,17 @@ impl SqliteGraphCatalog {
         access: Access,
     ) -> Result<Self, StorageError> {
         let writable = !matches!(access, Access::Read | Access::ReadCopy);
-        if rusqlite::version_number() < 3037000 {
+        if rusqlite::version_number() < 3054001 {
             return Err(Unavailable);
         }
         let mut db = Self::in_memory(domain, ValidationMode::Catalog)?;
+        let cipher_version: String = db
+            .connection
+            .pragma_query_value(None, "cipher_version", |row| row.get(0))
+            .map_err(|_| Unavailable)?;
+        if cipher_version.split_ascii_whitespace().next() != Some("4.21.0") {
+            return Err(Unavailable);
+        }
         // Check the native build before opening a catalog or reading its key.
         // WAL is outside the supported storage contract and must be compiled out.
         if db

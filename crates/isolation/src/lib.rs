@@ -10,6 +10,8 @@ use zeroize::{Zeroize, Zeroizing};
 pub enum GuardError {
     UnsupportedPlatform,
     MountPolicy,
+    /// The kernel denied reopening an already pinned source for reading.
+    LocalReadDenied,
     StartupDescriptors,
     StartupPrivileges,
     FilterUnavailable,

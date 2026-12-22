@@ -6700,6 +6700,19 @@ fn check_occurrence_format_review() {
         ]
     }"#;
     let page = Page::decode(view).unwrap();
+    let local = Page::decode(view).unwrap().with_local_catalog().unwrap();
+    let local_ctx = egui::Context::default();
+    let show_local = |ctx: &egui::Context| ds_desktop::show_occurrence_format_review(ctx, &local);
+    let _ = local_ctx.run(backdrop(960.), show_local);
+    let local_output = local_ctx.run(backdrop(960.), show_local);
+    assert!(local_output
+        .shapes
+        .iter()
+        .any(|clip| has_text(&clip.shape, "Source: local catalog")));
+    assert!(!local_output
+        .shapes
+        .iter()
+        .any(|clip| has_text(&clip.shape, "Source: synthetic fixture")));
     let mut gaps = Page::decode(view).unwrap();
     let prefix = Filter::ReadGap {
         gap: ReadGap::PrefixOnly,

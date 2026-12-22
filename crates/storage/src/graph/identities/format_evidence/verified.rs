@@ -16,7 +16,7 @@ use ds_domain::{
     formats::{FormatSnapshot, MAX_FORMAT_INPUT_BYTES, MAX_TERRAFORM_STATE_BYTES},
     identity_lineage::snapshot::FormatSourceVerification,
     path_hex,
-    snapshot::{Profile, DOMAIN},
+    snapshot::Profile,
     RunId,
 };
 use ds_isolation::FileVersion;
@@ -39,6 +39,18 @@ pub struct VerifiedFormatRequest<'a> {
     pub observed_at: &'a str,
     pub effective_at: &'a str,
     pub path: &'a Path,
+}
+
+// The catalog constructor has authenticated this domain against the caller's
+// selection. Derive version bindings from that persisted domain, never from a
+// fixture namespace or a domain supplied by a content worker.
+pub(super) fn catalog_domain(db: &Connection) -> Result<String, StorageError> {
+    db.query_row(
+        "SELECT domain_id FROM catalog_domain WHERE singleton=1",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(|_| Corrupt)
 }
 
 fn check_input(
@@ -85,6 +97,7 @@ fn check_version(
     if !path.is_absolute() {
         return Err(InvalidRecord);
     }
+    let domain = catalog_domain(db)?;
     let secret = Zeroizing::new(
         db.query_row(
             "SELECT key_bytes FROM local_identity WHERE singleton=1",
@@ -97,7 +110,7 @@ fn check_version(
     let location = tag(
         &secret[..],
         b"ds.location.v1",
-        DOMAIN,
+        &domain,
         std::iter::once(path.as_bytes()),
     )?;
     let (completed, tags): (String, [[u8; 32]; 5]) = db
@@ -114,7 +127,7 @@ fn check_version(
             params![
                 scan,
                 ordinal,
-                DOMAIN,
+                &domain,
                 location,
                 file.size(),
                 profile.map(Profile::label)
@@ -139,7 +152,7 @@ fn check_version(
         return Err(InvalidRecord);
     }
     let [scope, recorded_epoch, recorded_object, recorded_modified, recorded_changed] = tags;
-    let epoch = epoch_tag(&secret[..], DOMAIN, &scope, file.boot())?;
+    let epoch = epoch_tag(&secret[..], &domain, &scope, file.boot())?;
     let (born_seconds, born_nanos) = file.born();
     let file = FileObject {
         mount: file.mount(),
@@ -151,7 +164,7 @@ fn check_version(
         changed: Some(file.changed()),
     };
     if epoch != recorded_epoch
-        || file_tags(&secret[..], DOMAIN, &epoch, &file)?
+        || file_tags(&secret[..], &domain, &epoch, &file)?
             != Some([recorded_object, recorded_modified, recorded_changed])
     {
         return Err(InvalidRecord);
@@ -284,7 +297,7 @@ fn tracked_source(
          JOIN history h USING(snapshot_id)
          JOIN locations l ON l.snapshot_id=c.snapshot_id AND l.ordinal=c.ordinal
          WHERE c.snapshot_id=?1 AND c.ordinal=?2 AND h.domain_id=?3",
-        params![scan, ordinal, DOMAIN],
+        params![scan, ordinal, catalog_domain(db)?],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
     .optional()
@@ -461,7 +474,9 @@ fn verify_reports(
     allow_prefixes: bool,
 ) -> Result<(), StorageError> {
     let mut statement = db.prepare(select).map_err(|_| Corrupt)?;
-    let mut rows = statement.query([DOMAIN]).map_err(|_| Corrupt)?;
+    let mut rows = statement
+        .query([catalog_domain(db)?])
+        .map_err(|_| Corrupt)?;
     let mut verified = 0i64;
     while let Some(row) = rows.next().map_err(|_| Corrupt)? {
         let run = RunId::parse(&row.get::<_, String>(0).map_err(|_| Corrupt)?).ok_or(Corrupt)?;

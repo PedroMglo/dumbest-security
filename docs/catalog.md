@@ -521,7 +521,7 @@ The launcher checks the entire selection against the catalog and approves one is
 
 ### Observe format before declaring an identity
 
-In a synthetic catalog at format 27 or later, save a scan with `--record-move-evidence`. Select one to 64 distinct occurrences in that scan and supply their exact local paths. Registry 4 includes eligible files whose names match no profile.
+In a catalog at format 27 or later, save a scan with `--record-move-evidence`. Select one to 64 distinct occurrences in that scan and supply their exact local paths. Registry 4 includes eligible files whose names match no profile.
 
 ```sh
 dumbest-security observe-occurrence-formats DB KEYS domain.synthetic SCAN OBSERVED_AT -- \
@@ -532,7 +532,50 @@ dumbest-security list-occurrence-formats DB KEYS domain.synthetic SCAN occ.00000
 
 The worker checks the same recorded attributes and uses the same 8,192-byte limit per file as the identity workflow. The entire selection commits together. The returned sequences belong to the occurrence format collection. Each listing returns up to 16 reports for the selected occurrence in sequence order. Pass `next_after` as the final argument to request the next page. Reports added during pagination can appear on a later page. Listings carry redacted sample labels and the recorded verification marker.
 
-After deciding the identity, assign it to the occurrence and use `declare-identity-format` with that event, the format run ID and sample position `0`. The declaration retains `source_verification: "recorded_file_version"`. The report belongs to the exact scan and occurrence that supplied it. Changes to the file after the read leave the archived evidence available for that recorded occurrence.
+For owner-authorized real inputs, choose a separate opaque domain such as `domain.local` when saving the scan, then pass that same domain to `observe-occurrence-formats`, `list-occurrence-formats` and the direct `file-object-history --with-verified-formats` query. Observation receipts and listings include `synthetic: false`. Version and location bindings use the catalog's authenticated domain. Changing the domain argument, selecting an unrecorded path or changing the recorded file version refuses the observation. Unbound report import remains fixture-only. The ordinary `verify` and checked `copy` operations preserve these local observation origins.
+
+```sh
+dumbest-security scan --summary --record-move-evidence \
+  --save DB KEYS domain.local capture -- /authorized/local/scope
+dumbest-security observe-occurrence-formats DB KEYS domain.local capture OBSERVED_AT -- \
+  occ.00000 FORMAT_RUN /authorized/local/scope/selected-file
+dumbest-security list-occurrence-formats DB KEYS domain.local capture occ.00000
+dumbest-security file-object-history DB KEYS domain.local capture occ.00000 \
+  --with-verified-formats
+```
+
+Use the actual occurrence selected from the private inventory and a timestamp at or after capture completion. The example ordinal is not a path lookup. Keep the catalog, keys and reports in checked private local storage. These observations contain closed labels, not secret values or content excerpts. Prefix reads retain their incomplete-content marker. An unreadable, unsupported, stale or refused selection does not establish that a credential is absent.
+
+A refused explicit observation exits with status 1 and keeps the `verified_format_refused` error. Its fixed `reason` distinguishes source metadata refusal, failed approval against the saved capture, catalog access or write failure and reader failure. `source_access_denied` means the kernel denied the isolated reader access to the pinned source. It leaves no format report. The reader sends only a fixed control frame for that case; paths, OS error text and source content are omitted. An earlier catalog approval failure takes precedence over the reader diagnostic. These reasons describe the failed step, not an assurance that all other steps would succeed.
+
+After deciding the identity, assign it to the occurrence and use `declare-identity-format` with that event, the format run ID and sample position `0`. These native commands accept the capture's actual domain, including `domain.local`. The declaration retains `source_verification: "recorded_file_version"` or the explicit prefix marker. The report belongs to the exact scan and occurrence that supplied it. Changes to the file after the read leave the archived evidence available for that recorded occurrence. Automated pending-content capture and the remaining portable identity and bound-connector reports still require further local provenance support.
+
+#### Attach verified evidence to a local identity
+
+```sh
+dumbest-security assign DB KEYS domain.local SCAN occ.00000 EVENT 0 ASSET VERSION EFFECTIVE_AT
+dumbest-security declare-identity-format DB KEYS domain.local EVENT 0 EFFECTIVE_AT FORMAT_RUN 0
+dumbest-security identity-view DB KEYS domain.local ASSET EFFECTIVE_AT \
+  --with-format-evidence overview
+```
+
+Use the identifiers and occurrence from the private capture, and an effective
+time at or after the identity declaration and content observation. Local
+receipts, direct identity views and declared format evidence retain
+`synthetic: false`. The relationship is an operator declaration, not inferred
+proof of ownership, credential reuse or runtime consumption. An unrelated
+occurrence's report is refused. A report produced directly for an identity event
+cannot be transferred to a later correction of that event. A correction starts
+with no declared format evidence until explicitly associated again.
+
+`observe-identity-format` and `observe-identity-formats` also accept the actual
+local domain. They keep the recorded-file checks and commit reports, origins
+and declarations together. A conflicting member rolls back the full batch.
+Local catalogs refuse unbound reports even when their sample syntax is valid.
+`--clear` withdraws a declaration using its current prior sequence. Use
+`--formats-through` on a direct identity view to replay an earlier evidence
+cutoff. Checked catalog copies preserve both occurrence-bound and event-bound
+report origins.
 
 #### Observe larger Terraform state files
 
@@ -641,6 +684,29 @@ dumbest-security review-occurrence-formats DB KEYS domain.synthetic SCAN \
 ```
 
 The review uses the latest verified format report for each occurrence at the returned `window.through` cutoff. `--evidence` selects an exact recorded label. `--pending` selects entries whose recorded attributes and size permit a whole-file verification attempt. The coverage counts describe the entire capture, including unobserved files above the whole-file read limit and files without recorded version evidence. The capture's `complete` field reflects metadata coverage within the requested scan scope.
+
+For authorized real captures, pass their actual catalog domain, such as
+`domain.local`, to the same review command. These pages use schema 10 and
+`source: "local_catalog"`. The marker remains present for assessments, profile
+and evidence filters and later pages. Schemas 1 through 9 retain their synthetic
+fixture meaning and wire representation. A local page without its source
+marker, an unknown marker or a mismatched schema is refused. The source is the
+producer's claim, not a signature or proof of authenticity.
+
+```sh
+dumbest-security review-occurrence-formats DB KEYS domain.local SCAN --assess-all |
+  dumbest-security-desktop --occurrence-format-review
+dumbest-security review-occurrence-formats DB KEYS domain.local SCAN --assess-all |
+  dumbest-security from-occurrence-format-review credential-survey
+```
+
+The desktop labels this input “Source: local catalog”. Derived CLI views retain
+`synthetic: false`. These catalog-only commands use the archived observations
+even when the source files have subsequently moved or become inaccessible.
+Occurrences without a successful archived observation remain unobserved; this
+page does not persist or reconstruct the reason for an earlier failed read.
+Local reviews currently refuse `--with-references` and `--references-through`:
+the existing fixture declaration contract cannot establish local consumers.
 
 Each page contains up to 16 occurrences in scan ordinal order. To continue, pass `window.next_after` to `--after` and keep the same `--through` cutoff and filter. Later observations leave that earlier page replayable. Use the resulting ordinal to [list the occurrence's archived report IDs](#observe-format-before-declaring-an-identity) when attaching evidence to an identity. The review and the desktop use only the saved metadata and typed format evidence.
 

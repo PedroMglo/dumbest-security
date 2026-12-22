@@ -1,4 +1,4 @@
-//! Immutable, typed synthetic reports in separate collections.
+//! Immutable typed reports. Nonfixture formats require a verified local origin.
 mod tls_key_history;
 pub use tls_key_history::{TlsConfigurationKind, TlsKeyFileHistory};
 
@@ -86,7 +86,7 @@ const _: () = assert!(apache_tls_store::MAX_STORED_BYTES == 108_928);
 const _: () = assert!(nginx_tls_store::MAX_STORED_BYTES == 197_376);
 const _: () = assert!(networkmanager_comparison::MAX_BYTES == 78_336);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReportTable {
     Formats,
     FormatLineage,
@@ -363,7 +363,7 @@ fn stored_row<'a>(row: &'a Row<'_>) -> Result<(RunId, &'a [u8]), StorageError> {
 
 impl SqliteGraphCatalog {
     fn supports_report(&self, table: ReportTable) -> Result<bool, StorageError> {
-        if !self.persistent || self.domain != DOMAIN {
+        if !self.persistent || (self.domain != DOMAIN && table != ReportTable::Formats) {
             return Err(InvalidRecord);
         }
         Ok(version(&self.connection)? >= table.minimum_version())
@@ -375,7 +375,9 @@ impl SqliteGraphCatalog {
         run: &RunId,
         bytes: &[u8],
     ) -> Result<(), StorageError> {
-        if !self.supports_report(table)? {
+        // Local content enters through the version-checked occurrence writer.
+        // Unbound report import remains restricted to synthetic fixtures.
+        if self.domain != DOMAIN || !self.supports_report(table)? {
             return Err(InvalidRecord);
         }
         let tx = self
@@ -454,7 +456,14 @@ impl SqliteGraphCatalog {
         let mut rows = stmt.query([table.byte_limit()]).map_err(|_| Corrupt)?;
         while let Some(row) = rows.next().map_err(|_| Corrupt)? {
             let (run, bytes) = stored_row(row)?;
-            if self.domain != DOMAIN {
+            if self.domain != DOMAIN
+                && (table != ReportTable::Formats
+                    || self.connection.query_row(
+                        "SELECT (SELECT count(*) FROM verified_occurrence_formats WHERE format_run_id=?1)
+                              + (SELECT count(*) FROM verified_format_origins WHERE run_id=?1)",
+                        [run.as_str()], |row| row.get::<_, i64>(0),
+                    ).map_err(|_| Corrupt)? != 1)
+            {
                 return Err(Corrupt);
             }
             match table {
@@ -1710,6 +1719,7 @@ mod tests {
 
     fn catalog() -> SqliteGraphCatalog {
         let mut catalog = SqliteGraphCatalog::in_memory(DOMAIN, ValidationMode::Catalog).unwrap();
+        catalog.bind_test_domain();
         catalog
             .connection
             .execute_batch(include_str!(

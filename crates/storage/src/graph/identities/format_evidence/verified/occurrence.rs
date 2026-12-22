@@ -288,8 +288,7 @@ fn record(
 impl SqliteGraphCatalog {
     /// Check support before recording a scan intended for format observation.
     pub fn require_occurrence_formats(&self) -> Result<(), StorageError> {
-        self.require_identity_formats()?;
-        if version(&self.connection)? < OCCURRENCE_FORMAT_VERSION {
+        if !self.persistent || version(&self.connection)? < OCCURRENCE_FORMAT_VERSION {
             return Err(InvalidRecord);
         }
         Ok(())

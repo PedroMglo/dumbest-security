@@ -31,6 +31,10 @@ mod gradle;
 mod java_tls;
 #[path = "scan/kubeconfig.rs"]
 mod kubeconfig;
+#[path = "scan/local_formats.rs"]
+mod local_formats;
+#[path = "scan/local_identities.rs"]
+mod local_identities;
 #[path = "scan/maven.rs"]
 mod maven;
 #[path = "scan/move_review.rs"]

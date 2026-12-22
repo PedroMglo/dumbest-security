@@ -2,17 +2,17 @@ use std::{collections::BTreeSet, io::Read, path::Path, process::Command};
 
 use super::{inputs::read_input, sqlcipher, Result};
 
-pub(super) fn require_sqlcipher_correction(path: &Path) -> Result<()> {
+pub(super) fn require_sqlcipher_profile(path: &Path) -> Result<()> {
     let mut bytes = Vec::new();
     read_input(path, 64 * 1024 * 1024)?.read_to_end(&mut bytes)?;
-    if !has_sqlcipher_marker(&bytes) {
-        return Err("staged CLI lacks the required SQLCipher correction or OMIT_WAL option".into());
+    if !has_sqlcipher_profile(&bytes) {
+        return Err("staged CLI lacks the required SQLCipher source ID or compile options".into());
     }
     Ok(())
 }
 
-fn has_sqlcipher_marker(bytes: &[u8]) -> bool {
-    [sqlcipher::MARKER.as_bytes(), b"OMIT_WAL"]
+fn has_sqlcipher_profile(bytes: &[u8]) -> bool {
+    [sqlcipher::SOURCE_ID.as_bytes(), b"HAS_CODEC", b"OMIT_WAL"]
         .iter()
         .all(|marker| {
             bytes
@@ -67,20 +67,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn requires_the_nul_terminated_compiled_sqlcipher_option() {
-        let marker = sqlcipher::MARKER.as_bytes();
-        assert!(has_sqlcipher_marker(
+    fn requires_the_nul_terminated_native_source_and_options() {
+        let marker = sqlcipher::SOURCE_ID.as_bytes();
+        assert!(has_sqlcipher_profile(
+            &[b"\x7fELF", marker, b"\0HAS_CODEC\0OMIT_WAL\0"].concat()
+        ));
+        assert!(!has_sqlcipher_profile(
+            &[b"\x7fELF", marker, b"\0"].concat()
+        ));
+        assert!(!has_sqlcipher_profile(
+            &[b"\x7fELF", marker, b"\0HAS_CODEC\0OMIT_WAL_OLD\0"].concat()
+        ));
+        assert!(!has_sqlcipher_profile(
             &[b"\x7fELF", marker, b"\0OMIT_WAL\0"].concat()
         ));
-        assert!(!has_sqlcipher_marker(&[b"\x7fELF", marker, b"\0"].concat()));
-        assert!(!has_sqlcipher_marker(
-            &[b"\x7fELF", marker, b"\0OMIT_WAL_OLD\0"].concat()
+        assert!(!has_sqlcipher_profile(
+            &[b"\x7fELF", marker, b"_OLD\0HAS_CODEC\0OMIT_WAL\0"].concat()
         ));
-        assert!(!has_sqlcipher_marker(&[b"\x7fELF", marker].concat()));
-        assert!(!has_sqlcipher_marker(
-            &[b"\x7fELF", marker, b"_OLD\0"].concat()
-        ));
-        assert!(!has_sqlcipher_marker(b"\x7fELF HAS_CODEC\0"));
+        assert!(!has_sqlcipher_profile(b"\x7fELF HAS_CODEC\0OMIT_WAL\0"));
     }
 
     #[test]

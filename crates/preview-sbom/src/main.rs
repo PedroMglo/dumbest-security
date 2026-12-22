@@ -293,17 +293,17 @@ fn bom(
     prefix: &Path,
 ) -> Result<Value> {
     let mut cargo = cargo_components(metadata, lock, build)?;
-    let patch = "share/dumbest-security/sqlcipher-4.14.0-integrity-offset.patch";
-    let patch_digest = format!("{:x}", Sha256::digest(sqlcipher::PATCH));
-    if file_hash(&prefix.join(patch))? != patch_digest {
-        return Err("staged SQLCipher correction differs from the reviewed patch".into());
+    let profile = "share/dumbest-security/sqlcipher-build-inputs.rs";
+    let profile_digest = format!("{:x}", Sha256::digest(sqlcipher::PROFILE));
+    if file_hash(&prefix.join(profile))? != profile_digest {
+        return Err("staged SQLCipher profile differs from the reviewed inputs".into());
     }
-    let (name, version) = sqlcipher::PACKAGE
-        .rsplit_once('-')
-        .ok_or("invalid pinned SQLCipher package name")?;
     let native_sqlcipher = cargo
         .components
-        .get_mut(&registry_purl(name, version))
+        .get_mut(&registry_purl(
+            sqlcipher::SOURCE_NAME,
+            sqlcipher::SOURCE_VERSION,
+        ))
         .ok_or("the pinned SQLCipher package is absent from the preview build")?;
     native_sqlcipher.property(
         "dumbest-security:sqlcipher-upstream-amalgamation-sha256",
@@ -314,11 +314,22 @@ fn bom(
         sqlcipher::HEADER,
     );
     native_sqlcipher.property(
-        "dumbest-security:sqlcipher-corrected-amalgamation-sha256",
-        sqlcipher::CORRECTED_C,
+        "dumbest-security:sqlcipher-native-source-package",
+        sqlcipher::SOURCE_PACKAGE,
     );
-    native_sqlcipher.property("dumbest-security:sqlcipher-correction-sha256", patch_digest);
-    native_sqlcipher.property("dumbest-security:sqlcipher-correction-archive-path", patch);
+    native_sqlcipher.property(
+        "dumbest-security:sqlcipher-amalgamation-file",
+        sqlcipher::AMALGAMATION,
+    );
+    native_sqlcipher.property("dumbest-security:sqlcipher-source-id", sqlcipher::SOURCE_ID);
+    native_sqlcipher.property(
+        "dumbest-security:sqlcipher-build-inputs-sha256",
+        profile_digest,
+    );
+    native_sqlcipher.property(
+        "dumbest-security:sqlcipher-build-inputs-archive-path",
+        profile,
+    );
     native_sqlcipher.property("dumbest-security:sqlcipher-wal-policy", "compiled-out");
     let release = release.canonicalize()?;
     let mut preview_dependencies = BTreeSet::new();
@@ -344,11 +355,8 @@ fn bom(
             .push(json!({"alg":"SHA-256","content":hash}));
         component.property("dumbest-security:archive-path", format!("bin/{name}"));
         if name == "dumbest-security" {
-            native::require_sqlcipher_correction(&path)?;
-            component.property(
-                "dumbest-security:sqlcipher-compile-option",
-                sqlcipher::MARKER,
-            );
+            native::require_sqlcipher_profile(&path)?;
+            component.property("dumbest-security:sqlcipher-source-id", sqlcipher::SOURCE_ID);
         }
         let mut direct = BTreeSet::from([cargo.references[&binary.package].clone()]);
         let mut libraries = native::needed(&path)?;

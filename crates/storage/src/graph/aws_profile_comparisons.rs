@@ -230,6 +230,7 @@ mod tests {
     #[test]
     fn archive_revalidates_both_sources_and_the_continuation_row() {
         let mut catalog = SqliteGraphCatalog::in_memory(DOMAIN, ValidationMode::Catalog).unwrap();
+        catalog.bind_test_domain();
         catalog
             .connection
             .execute_batch(include_str!(

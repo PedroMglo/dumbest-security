@@ -60,37 +60,51 @@ impl FormatRead {
     }
 }
 
-pub fn worker(mut args: impl Iterator<Item = OsString>) -> Option<String> {
-    let first = args.next()?;
-    let read = FormatRead::from_flag(&first);
-    let first = PathBuf::from(if read == FormatRead::Whole {
-        first
-    } else {
-        args.next()?
-    });
-    let observed_at = args.next()?.into_string().ok()?;
-    let paths = std::iter::once(first)
-        .chain(args.map(PathBuf::from))
-        .take(read.batch() + 1)
-        .collect::<Vec<_>>();
-    if paths.len() > read.batch() || paths.iter().any(|path| !path.is_absolute()) {
-        return None;
-    }
-    timestamp(&observed_at).ok()?;
-    let guard = OfflineGuard::enter().ok()?;
-    guard.require_snapshot_output().ok()?;
-    let file = guard
-        .restrict_to_versioned_local_samples(&paths, read.limit(), read == FormatRead::Headers)
-        .ok()?;
+/// A fixed refusal frame; no errors, paths or source text cross this boundary.
+pub const SOURCE_ACCESS_REFUSAL: &str = "{\"refused\":\"source_access_denied\"}";
+
+pub fn worker(
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<String, ds_isolation::GuardError> {
+    use ds_isolation::GuardError;
+    let (paths, observed_at, read) = (|| {
+        let first = args.next()?;
+        let read = FormatRead::from_flag(&first);
+        let first = PathBuf::from(if read == FormatRead::Whole {
+            first
+        } else {
+            args.next()?
+        });
+        let observed_at = args.next()?.into_string().ok()?;
+        let paths = std::iter::once(first)
+            .chain(args.map(PathBuf::from))
+            .take(read.batch() + 1)
+            .collect::<Vec<_>>();
+        if paths.len() > read.batch() || paths.iter().any(|path| !path.is_absolute()) {
+            return None;
+        }
+        timestamp(&observed_at).ok()?;
+        Some((paths, observed_at, read))
+    })()
+    .ok_or(GuardError::MountPolicy)?;
+    let guard = OfflineGuard::enter()?;
+    guard.require_snapshot_output()?;
+    let file = guard.restrict_to_versioned_local_samples(
+        &paths,
+        read.limit(),
+        read == FormatRead::Headers,
+    )?;
     let reports = match read {
         FormatRead::TerraformState => classify_verified_terraform_states(file, &observed_at),
         _ => classify_verified_formats(file, &observed_at),
-    }?;
+    }
+    .ok_or(GuardError::MountPolicy)?;
     let lines = reports
         .iter()
         .map(|report| String::from_utf8(report.encode()?).ok())
-        .collect::<Option<Vec<_>>>()?;
-    Some(lines.join("\n"))
+        .collect::<Option<Vec<_>>>()
+        .ok_or(GuardError::MountPolicy)?;
+    Ok(lines.join("\n"))
 }
 
 struct Selection {
@@ -134,7 +148,7 @@ fn catalog_location(
 }
 
 pub fn observe(mut args: impl Iterator<Item = OsString>, batch: bool) -> Option<Value> {
-    let (dir, keys) = catalog_dirs(&mut args)?;
+    let (dir, keys, domain) = catalog_location(&mut args)?;
     let cwd = std::env::current_dir().ok()?;
     let (observed_at, effective_at, selection) = if batch {
         let observed = args.next()?.into_string().ok()?;
@@ -180,9 +194,9 @@ pub fn observe(mut args: impl Iterator<Item = OsString>, batch: bool) -> Option<
         .map(|request| request.path)
         .collect::<Vec<_>>();
     let guard = OfflineGuard::enter().ok()?;
-    let sequences = observe_selection(
+    let sequences = observe_catalog_selection(
         &guard,
-        (&dir, &keys),
+        (&dir, &keys, &domain),
         &observed_at,
         &paths,
         FormatRead::Whole,
@@ -196,11 +210,12 @@ pub fn observe(mut args: impl Iterator<Item = OsString>, batch: bool) -> Option<
                 .record_verified_formats(&requests, versions, snapshots)
                 .ok()
         },
-    )?;
+    )
+    .ok()?;
     if batch {
-        Some(receipts(sequences))
+        Some(catalog_provenance(receipts(sequences), &domain))
     } else {
-        Some(receipt(*sequences.first()?))
+        Some(catalog_provenance(receipt(*sequences.first()?), &domain))
     }
 }
 
@@ -212,33 +227,39 @@ fn receipts(sequences: Vec<i64>) -> Value {
     json!({"items":sequences.into_iter().map(receipt).collect::<Vec<_>>() })
 }
 
-pub fn observe_occurrences(mut args: impl Iterator<Item = OsString>) -> Option<Value> {
-    let (dir, keys) = catalog_dirs(&mut args)?;
-    let scan = RunId::parse(args.next()?.to_str()?)?;
-    let observed_at = args.next()?.into_string().ok()?;
-    timestamp(&observed_at).ok()?;
-    let separator = args.next()?;
-    let read = FormatRead::from_flag(&separator);
-    if (if read == FormatRead::Whole {
-        separator
-    } else {
-        args.next()?
-    }) != "--"
-    {
-        return None;
-    }
-    let cwd = std::env::current_dir().ok()?;
-    let mut inputs = Vec::new();
-    while let Some(occurrence) = args.next() {
-        if inputs.len() == read.batch() {
+pub fn observe_occurrences(
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<Value, &'static str> {
+    let (dir, keys, domain, scan, observed_at, read, inputs) = (|| {
+        let (dir, keys, domain) = catalog_location(&mut args)?;
+        let scan = RunId::parse(args.next()?.to_str()?)?;
+        let observed_at = args.next()?.into_string().ok()?;
+        timestamp(&observed_at).ok()?;
+        let separator = args.next()?;
+        let read = FormatRead::from_flag(&separator);
+        if (if read == FormatRead::Whole {
+            separator
+        } else {
+            args.next()?
+        }) != "--"
+        {
             return None;
         }
-        inputs.push((
-            occurrence.into_string().ok()?,
-            RunId::parse(args.next()?.to_str()?)?,
-            normalize(Path::new(&args.next()?), &cwd)?,
-        ));
-    }
+        let cwd = std::env::current_dir().ok()?;
+        let mut inputs = Vec::new();
+        while let Some(occurrence) = args.next() {
+            if inputs.len() == read.batch() {
+                return None;
+            }
+            inputs.push((
+                occurrence.into_string().ok()?,
+                RunId::parse(args.next()?.to_str()?)?,
+                normalize(Path::new(&args.next()?), &cwd)?,
+            ));
+        }
+        Some((dir, keys, domain, scan, observed_at, read, inputs))
+    })()
+    .ok_or("invalid_request")?;
     let requests = inputs
         .iter()
         .map(|(occurrence, run, path)| OccurrenceFormatRequest {
@@ -253,10 +274,10 @@ pub fn observe_occurrences(mut args: impl Iterator<Item = OsString>) -> Option<V
         .iter()
         .map(|request| request.path)
         .collect::<Vec<_>>();
-    let guard = OfflineGuard::enter().ok()?;
-    let sequences = observe_selection(
+    let guard = OfflineGuard::enter().map_err(|_| "offline_isolation_unavailable")?;
+    let sequences = observe_catalog_selection(
         &guard,
-        (&dir, &keys),
+        (&dir, &keys, &domain),
         &observed_at,
         &paths,
         read,
@@ -283,11 +304,11 @@ pub fn observe_occurrences(mut args: impl Iterator<Item = OsString>) -> Option<V
             .ok()
         },
     )?;
-    Some(receipts(sequences))
+    Ok(catalog_provenance(receipts(sequences), &domain))
 }
 
 pub fn list_occurrence_formats(mut args: impl Iterator<Item = OsString>) -> Option<Value> {
-    let (dir, keys) = catalog_dirs(&mut args)?;
+    let (dir, keys, domain) = catalog_location(&mut args)?;
     let scan = RunId::parse(args.next()?.to_str()?)?;
     let occurrence = args.next()?.into_string().ok()?;
     let after = match args.next() {
@@ -299,15 +320,25 @@ pub fn list_occurrence_formats(mut args: impl Iterator<Item = OsString>) -> Opti
     }
     let guard = OfflineGuard::enter().ok()?;
     guard.restrict_catalog(&dir, &keys, false).ok()?;
-    let catalog = SqliteGraphCatalog::local(&guard, &dir, &keys, DOMAIN, false).ok()?;
+    let catalog = SqliteGraphCatalog::local(&guard, &dir, &keys, &domain, false).ok()?;
     let page = catalog.occurrence_formats(&scan, &occurrence, after).ok()?;
-    serde_json::to_value(page).ok()
+    Some(catalog_provenance(
+        serde_json::to_value(page).ok()?,
+        &domain,
+    ))
+}
+
+pub(super) fn catalog_provenance(mut value: Value, domain: &str) -> Value {
+    if domain != DOMAIN {
+        value["synthetic"] = json!(false);
+    }
+    value
 }
 
 pub fn review_occurrence_formats(mut args: impl Iterator<Item = OsString>) -> Option<Value> {
     use ds_domain::formats::occurrence_review::{transfer::ReviewRequest, ReadGap};
 
-    let (dir, keys) = catalog_dirs(&mut args)?;
+    let (dir, keys, domain) = catalog_location(&mut args)?;
     let scan = RunId::parse(args.next()?.to_str()?)?;
     let mut request = ReviewRequest::default();
     let mut profile = None;
@@ -360,7 +391,7 @@ pub fn review_occurrence_formats(mut args: impl Iterator<Item = OsString>) -> Op
     let guard = OfflineGuard::enter().ok()?;
     guard.require_snapshot_output().ok()?;
     guard.restrict_catalog(&dir, &keys, false).ok()?;
-    let catalog = SqliteGraphCatalog::local(&guard, &dir, &keys, DOMAIN, false).ok()?;
+    let catalog = SqliteGraphCatalog::local(&guard, &dir, &keys, &domain, false).ok()?;
     let page = catalog.review_occurrence_request(&scan, request).ok()?;
     serde_json::to_value(page).ok()
 }
@@ -478,7 +509,7 @@ pub fn from_occurrence_format_review(args: impl Iterator<Item = OsString>) -> Op
     };
     Some(json!(ds_sdk::Response {
         schema_version: ds_sdk::CONTRACT_VERSION,
-        synthetic: true,
+        synthetic: page.is_synthetic(),
         result,
     }))
 }
@@ -848,13 +879,35 @@ fn observe_selection(
     check: impl FnOnce(&SqliteGraphCatalog, &[FileVersion]) -> Option<()>,
     record: impl FnOnce(&mut SqliteGraphCatalog, &[FileVersion], &[FormatSnapshot]) -> Option<Vec<i64>>,
 ) -> Option<Vec<i64>> {
-    let (first, rest) = paths.split_first()?;
+    observe_catalog_selection(
+        guard,
+        (dir, keys, DOMAIN),
+        observed_at,
+        paths,
+        read,
+        check,
+        record,
+    )
+    .ok()
+}
+
+fn observe_catalog_selection(
+    guard: &OfflineGuard,
+    (dir, keys, domain): (&Path, &Path, &str),
+    observed_at: &str,
+    paths: &[&Path],
+    read: FormatRead,
+    check: impl FnOnce(&SqliteGraphCatalog, &[FileVersion]) -> Option<()>,
+    record: impl FnOnce(&mut SqliteGraphCatalog, &[FileVersion], &[FormatSnapshot]) -> Option<Vec<i64>>,
+) -> Result<Vec<i64>, &'static str> {
+    let (first, rest) = paths.split_first().ok_or("invalid_selection")?;
     let pin_limit = if read == FormatRead::Headers {
         usize::MAX
     } else {
         read.limit()
     };
-    let versions = source_versions(guard, (dir, keys), paths, pin_limit)?;
+    let versions =
+        source_versions(guard, (dir, keys), paths, pin_limit).ok_or("source_metadata_refused")?;
     // The catalog's Landlock rules do not allow exec. The child can pin the
     // selected files, and content reads wait for the private parent pipe.
     let mut cmd = Command::new("/proc/self/exe");
@@ -876,35 +929,60 @@ fn observe_selection(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .ok()?;
-    let result = (|| {
-        guard.restrict_catalog(dir, keys, true).ok()?;
-        let mut catalog = SqliteGraphCatalog::edit_existing(guard, dir, keys, DOMAIN).ok()?;
-        check(&catalog, &versions)?;
-        FileVersion::write_selection_to(&versions, child.stdin.take()?).ok()?;
+        .map_err(|_| "reader_start_failed")?;
+    let mut report = Vec::new();
+    let mut result = (|| {
+        guard
+            .restrict_catalog(dir, keys, true)
+            .map_err(|_| "catalog_scope_refused")?;
+        let mut catalog = SqliteGraphCatalog::edit_existing(guard, dir, keys, domain)
+            .map_err(|_| "catalog_open_refused")?;
+        check(&catalog, &versions).ok_or("source_approval_refused")?;
+        FileVersion::write_selection_to(
+            &versions,
+            child.stdin.take().ok_or("reader_approval_failed")?,
+        )
+        .map_err(|_| "reader_approval_failed")?;
         let max_reply = paths.len() * (MAX_SNAPSHOT_BYTES + 1);
-        let mut report = Vec::new();
         child
             .stdout
-            .take()?
+            .take()
+            .ok_or("reader_output_failed")?
             .take((max_reply + 1) as u64)
             .read_to_end(&mut report)
-            .ok()?;
-        if report.len() > max_reply || !child.wait().ok()?.success() {
-            return None;
+            .map_err(|_| "reader_output_failed")?;
+        if report.len() > max_reply {
+            return Err("reader_protocol_refused");
+        }
+        if !child.wait().map_err(|_| "reader_output_failed")?.success() {
+            return Err("reader_refused");
         }
         let snapshots = report
-            .strip_suffix(b"\n")?
+            .strip_suffix(b"\n")
+            .ok_or("reader_protocol_refused")?
             .split(|&byte| byte == b'\n')
             .take(paths.len() + 1)
             .map(FormatSnapshot::decode)
-            .collect::<Option<Vec<_>>>()?;
-        record(&mut catalog, &versions, &snapshots)
+            .collect::<Option<Vec<_>>>()
+            .ok_or("reader_protocol_refused")?;
+        record(&mut catalog, &versions, &snapshots).ok_or("catalog_write_refused")
     })();
-    if result.is_none() {
+    if result.is_err() {
         drop(child.stdin.take());
         let _ = child.kill();
         let _ = child.wait();
+        if matches!(result, Err("reader_approval_failed" | "reader_refused")) && report.is_empty() {
+            if let Some(output) = child.stdout.take() {
+                let _ = output
+                    .take((SOURCE_ACCESS_REFUSAL.len() + 2) as u64)
+                    .read_to_end(&mut report);
+            }
+        }
+        if matches!(result, Err("reader_approval_failed" | "reader_refused"))
+            && report.strip_suffix(b"\n") == Some(SOURCE_ACCESS_REFUSAL.as_bytes())
+        {
+            result = Err("source_access_denied");
+        }
     }
     result
 }

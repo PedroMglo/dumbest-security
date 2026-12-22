@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 fn catalog() -> SqliteGraphCatalog {
     let mut db = SqliteGraphCatalog::in_memory(DOMAIN, graph::ValidationMode::Catalog).unwrap();
+    db.bind_test_domain();
     db.connection
         .execute_batch(include_str!(
             "../../../../../migrations/sqlite/0004_history.sql"

@@ -1552,7 +1552,7 @@ impl SqliteGraphCatalog {
         run: &RunId,
         request: OccurrenceReviewRequest,
     ) -> Result<Page, StorageError> {
-        if !request.valid() {
+        if !request.valid() || (self.domain != DOMAIN && request.with_references) {
             return Err(InvalidRecord);
         }
         let OccurrenceReviewRequest {
@@ -1575,7 +1575,7 @@ impl SqliteGraphCatalog {
             .with_references
             .then(|| self.workload_watermark(request.references_through))
             .transpose()?;
-        let (capture, expected_unprofiled) = capture(tx, run)?;
+        let (capture, expected_unprofiled) = capture_in_domain(tx, run, &self.domain)?;
         let allows_prefix = version(tx)? >= OCCURRENCE_HEADER_VERSION;
         if after.is_some_and(|after| after >= capture.candidates) {
             return Err(InvalidRecord);
@@ -1693,7 +1693,9 @@ impl SqliteGraphCatalog {
             Some(assessment) => assessment.attach(page).ok_or(Corrupt),
             None => Ok(page),
         }?;
-        if let Some(through) = references_through {
+        if self.domain != DOMAIN {
+            page.with_local_catalog().ok_or(Corrupt)
+        } else if let Some(through) = references_through {
             let saved = self.load_graph(run)?.ok_or(Corrupt)?;
             let receipt = self.reference_receipt_at(run, through, &saved)?;
             page.with_workload_references(through, receipt)
@@ -1719,6 +1721,7 @@ mod tests {
 
     fn catalog() -> SqliteGraphCatalog {
         let mut catalog = SqliteGraphCatalog::in_memory(DOMAIN, ValidationMode::Catalog).unwrap();
+        catalog.bind_test_domain();
         catalog
             .connection
             .execute_batch(concat!(

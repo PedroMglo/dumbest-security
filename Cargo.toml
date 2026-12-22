@@ -18,7 +18,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.89"
 publish = false
 
 [workspace.dependencies]
@@ -34,7 +34,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Parsing RFC3339 only; no clock, OS timezone or networking features.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-rusqlite = { version = "0.40", default-features = false, features = ["bundled-sqlcipher", "backup", "blob", "fallible_uint"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled-sqlcipher", "backup", "blob", "fallible_uint"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

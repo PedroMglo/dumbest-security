@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Local metadata preview. Use synthetic data only.
+//! Offline local discovery with explicitly selected, version-checked content reads.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod catalog;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -322,7 +322,16 @@ fn main() -> std::process::ExitCode {
             }
             file_lineage::COMPOSE_WORKER => file_lineage::worker(args, Kind::Compose),
             file_lineage::SYSTEMD_WORKER => file_lineage::worker(args, Kind::Systemd),
-            verified_format::WORKER => verified_format::worker(args),
+            verified_format::WORKER => match verified_format::worker(args) {
+                Ok(report) => Some(report),
+                Err(ds_isolation::GuardError::LocalReadDenied) => {
+                    return output_line(
+                        format_args!("{}", verified_format::SOURCE_ACCESS_REFUSAL),
+                        1,
+                    );
+                }
+                Err(_) => None,
+            },
             verified_format::reuse::WORKER => verified_format::reuse::worker(args),
             verified_format::pki::WORKER => verified_format::pki::worker(args),
             verified_format::openpgp::WORKER => verified_format::openpgp::worker(args, false),
@@ -359,9 +368,19 @@ fn main() -> std::process::ExitCode {
             verified_format::pending::capture_partitions::location_comparison::WORKER => {
                 verified_format::pending::capture_partitions::location_comparison::worker(args)
             }
-            "observe-occurrence-formats" => {
-                verified_format::observe_occurrences(args).map(|value| value.to_string())
-            }
+            "observe-occurrence-formats" => match verified_format::observe_occurrences(args) {
+                Ok(value) => Some(value.to_string()),
+                Err(reason) => {
+                    let _ = writeln!(
+                        io::stderr().lock(),
+                        "{}",
+                        serde_json::json!({
+                            "error":"verified_format_refused", "reason":reason,
+                        })
+                    );
+                    return ExitCode::FAILURE;
+                }
+            },
             "observe-occurrence-kubernetes" => verified_format::kubernetes::observe(args),
             "compare-occurrence-kubernetes" => verified_format::kubernetes::compare(args),
             "list-occurrence-formats" => {
@@ -626,7 +645,7 @@ fn main() -> std::process::ExitCode {
     }
     if cmd == "--help" && args.next().is_none() {
         return output_line(format_args!(
-            "Experimental offline metadata CLI. Synthetic inputs only.
+            "Experimental offline security asset CLI. Select authorized local sources explicitly.
   doctor
   doctor --catalog ABS_DIR KEY_DIR DOMAIN
   profiles [--profile-registry VERSION]
@@ -964,13 +983,13 @@ fn main() -> std::process::ExitCode {
     TRIAGE_OPTIONS: [--scans-through N] [--identities-through N] [--reviews-through N]
       [--profile LABEL] [--after SCAN:POSITION]
   assign-move ABS_DIR KEY_DIR DOMAIN TARGET_RUN OCC EVENT PRIOR SOURCE_EVENT VERSION RFC3339
-  declare-identity-format ABS_DIR KEY_DIR domain.synthetic EVENT PRIOR RFC3339 FORMAT_RUN POSITION
-  observe-identity-format ABS_DIR KEY_DIR domain.synthetic EVENT PRIOR OBSERVED_AT EFFECTIVE_AT FORMAT_RUN FILE
-  observe-identity-formats ABS_DIR KEY_DIR domain.synthetic OBSERVED_AT EFFECTIVE_AT -- EVENT PRIOR FORMAT_RUN FILE ...
+  declare-identity-format ABS_DIR KEY_DIR DOMAIN EVENT PRIOR RFC3339 FORMAT_RUN POSITION
+  observe-identity-format ABS_DIR KEY_DIR DOMAIN EVENT PRIOR OBSERVED_AT EFFECTIVE_AT FORMAT_RUN FILE
+  observe-identity-formats ABS_DIR KEY_DIR DOMAIN OBSERVED_AT EFFECTIVE_AT -- EVENT PRIOR FORMAT_RUN FILE ...
     Select 1 to 64 distinct files and events. The batch commits together.
-  observe-occurrence-formats ABS_DIR KEY_DIR domain.synthetic SCAN OBSERVED_AT [--with-headers | --terraform-state] -- OCC FORMAT_RUN FILE ...
-  list-occurrence-formats ABS_DIR KEY_DIR domain.synthetic SCAN OCC [AFTER_SEQUENCE]
-  review-occurrence-formats ABS_DIR KEY_DIR domain.synthetic SCAN [--profile LABEL] [--evidence LABEL [--evidence SECOND_LABEL] | --pending | --read-gap REASON]
+  observe-occurrence-formats ABS_DIR KEY_DIR DOMAIN SCAN OBSERVED_AT [--with-headers | --terraform-state] -- OCC FORMAT_RUN FILE ...
+  list-occurrence-formats ABS_DIR KEY_DIR DOMAIN SCAN OCC [AFTER_SEQUENCE]
+  review-occurrence-formats ABS_DIR KEY_DIR DOMAIN SCAN [--profile LABEL] [--evidence LABEL [--evidence SECOND_LABEL] | --pending | --read-gap REASON]
     Choose any, awaiting-observation, above-read-limit, file-version-unavailable, or prefix-only.
     [--count-matches] [--through SEQUENCE] [--after ORDINAL] [--assess CREDENTIAL_LABEL | --assess-all]
     [--with-references | --references-through SEQUENCE]  (anonymous stdout pipe)

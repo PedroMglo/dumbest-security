@@ -1,14 +1,15 @@
 # Native migration and local verification
 
-Use an unprivileged user on trusted local Linux x86_64. The workspace requires Rust stable (minimum 1.88), Cargo, rustfmt, Clippy, a native linker, pkg-config, OpenSSL development headers for bundled SQLCipher and recent libseccomp development files. Pre-provision and verify the locked crates. Keep the checkout and all data off synchronized or remote storage. Use only synthetic fixtures. No hosted CI.
+Use an unprivileged user on trusted local Linux x86_64. The workspace requires Rust stable (minimum 1.89), Cargo, rustfmt, Clippy, a native linker, pkg-config, OpenSSL development headers for bundled SQLCipher and recent libseccomp development files. Pre-provision and verify the locked crates. Keep the checkout and all data off synchronized or remote storage. Automated regression tests use synthetic fixtures. Owner-authorized real-data validation stays local under the same isolation and storage checks. No hosted CI.
 
 The workspace Cargo configuration supplies `LIBSQLITE3_FLAGS=SQLITE_OMIT_WAL`.
 Persistent catalogs support rollback journals only and check that native compile
 option before opening a catalog or reading its key. Builds made by an embedding
 workspace must supply the same option. An override that restores WAL causes
-persistent catalog access to fail closed. This mitigates the WAL-specific
-exposure in [the current dependency advisory review](validation.md#refresh-the-advisory-review-and-exclude-wal);
-the upstream dependency upgrade remains open.
+persistent catalog access to fail closed. The native engine is SQLCipher 4.21.0
+with SQLite 3.54.1; persistent access checks both versions before reading keys.
+The [dependency upgrade](validation.md#upgrade-the-native-sqlcipher-source)
+resolves the earlier lockfile advisory while retaining WAL exclusion.
 
 ```sh
 cargo fmt --all -- --check
@@ -20,27 +21,27 @@ cargo bench --offline --locked -p ds-discovery --bench formats
 cargo bench --offline --locked -p ds-sdk --bench queries
 ```
 
-## Build the local verifier for catalogs larger than 4 GiB
+## Build with the verified native SQLCipher source
 
-The SQLCipher 4.14.0 amalgamation in `libsqlite3-sys 0.38.2` computes a file offset in its integrity check before widening it to 64 bits. Use the checked-in correction when building a local verifier for a catalog larger than 4 GiB. It widens the calculation and its error formatting. The same SQLite integrity, SQLCipher page authentication, foreign-key and snapshot checks run on the corrected build.
+The locked `rusqlite 0.44.0` and `libsqlite3-sys 0.41.0` select `sqlcipher-src 421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2` on this native target. That source includes the wide-offset integrity-check correction previously carried by the project. The historical 4.14.0 patch is retained as evidence and is not applied to the current source.
 
-Use the pre-provisioned Cargo source verified against the lockfile. The selector checks the original amalgamation and header, applies the checked-in correction in a private build directory and checks the resulting source digest before compiling it.
+Use the pre-provisioned Cargo source verified against the lockfile. The selector checks the exact source-package path, amalgamation and header digests, copies them into a private build directory and verifies those inputs again before native compilation. It does not modify the amalgamation.
 
 ```sh
 set -eu
 umask 077
 original=$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" \
-  -path '*/libsqlite3-sys-0.38.2/sqlcipher/sqlite3.c' -print -quit)
+  -path '*/sqlcipher-src-421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2/sqlcipher/sqlcipher.c' -print -quit)
 test -f "$original"
 mkdir -p .build
-work=$(mktemp -d "$PWD/.build/sqlcipher-offset.XXXXXX")
+work=$(mktemp -d "$PWD/.build/sqlcipher-native.XXXXXX")
 rustc --edition=2021 -D warnings tools/sqlcipher-cc.rs -o "$work/sqlcipher-cc"
-"$work/sqlcipher-cc" --prepare "${original%/sqlite3.c}" "$work"
-CC="$work/sqlcipher-cc" DS_PATCHED_SQLCIPHER_SOURCE="$work/sqlite3.c" \
+"$work/sqlcipher-cc" --prepare "${original%/sqlcipher.c}" "$work"
+CC="$work/sqlcipher-cc" DS_VERIFIED_SQLCIPHER_SOURCE="$work/sqlcipher.c" \
   cargo build --release --offline --locked -p dumbest-security
 ```
 
-The selector uses `/usr/bin/gcc` by default. Set `DS_SQLCIPHER_NATIVE_CC` for another reviewed compiler that accepts `-ffile-prefix-map`. The corrected source emits the `DUMBEST_SECURITY_WIDE_CIPHER_OFFSETS_V1` compile option. The [local preview recipe](local-preview.md#assemble-a-fresh-prefix) uses this preparation and records the correction in the software inventory. An ordinary Cargo build uses the original bundled source unless it receives the selector.
+The selector uses `/usr/bin/gcc` by default. Set `DS_SQLCIPHER_NATIVE_CC` for another reviewed compiler that accepts `-ffile-prefix-map`. The [local preview recipe](local-preview.md#assemble-a-fresh-prefix) records the source profile and exact native source ID in the software inventory. Ordinary Cargo builds use the locked bundled source; the selector adds digest verification to packaged builds.
 
 ## Parity with the retired Python preview
 

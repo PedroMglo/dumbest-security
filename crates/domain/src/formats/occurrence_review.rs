@@ -3,6 +3,8 @@ pub mod capture_coverage;
 mod impact;
 pub mod partition_credential_survey;
 pub mod partition_read_gaps;
+#[cfg(test)]
+mod source_tests;
 mod survey;
 pub mod transfer;
 
@@ -497,6 +499,12 @@ impl EvidenceMatches {
 #[serde(deny_unknown_fields)]
 pub struct Page {
     schema_version: u8,
+    #[serde(
+        default,
+        deserialize_with = "read_source",
+        skip_serializing_if = "Option::is_none"
+    )]
+    source: Option<Source>,
     #[serde(deserialize_with = "wire::record")]
     pub capture: Capture,
     #[serde(deserialize_with = "wire::record")]
@@ -541,6 +549,18 @@ pub struct Page {
         skip_serializing_if = "Option::is_none"
     )]
     workload_references: Option<WorkloadReferences>,
+}
+
+/// A producer's source claim, preserved independently of the evidence labels.
+/// Earlier page schemas describe synthetic fixtures and omit this field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    LocalCatalog,
+}
+
+fn read_source<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Source>, D::Error> {
+    Source::deserialize(d).map(Some)
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -611,6 +631,7 @@ impl Page {
     ) -> Option<Self> {
         let page = Self {
             schema_version: 1,
+            source: None,
             capture,
             coverage,
             profile_coverage,
@@ -623,6 +644,17 @@ impl Page {
             workload_references: None,
         };
         page.checked()
+    }
+
+    /// Mark a review produced from a nonfixture catalog. This does not certify
+    /// the producer or authorize reads; the storage adapter checks that scope.
+    pub fn with_local_catalog(mut self) -> Option<Self> {
+        self.source = Some(Source::LocalCatalog);
+        self.checked()
+    }
+
+    pub fn is_synthetic(&self) -> bool {
+        self.source.is_none()
     }
 
     pub fn with_capture_assessment(mut self, assessment: CaptureAssessment) -> Option<Self> {
@@ -690,6 +722,9 @@ impl Page {
     }
 
     fn expected_schema(&self) -> u8 {
+        if !self.is_synthetic() {
+            return 10;
+        }
         if self.evidence_matches.is_some() {
             9
         } else if self.window.filter.read_gap().is_some() {
@@ -779,6 +814,7 @@ impl Page {
         let window = self.window;
         let first = window.after.map_or(0, |after| after.saturating_add(1));
         if self.schema_version != self.expected_schema()
+            || (!self.is_synthetic() && self.workload_references.is_some())
             || (self.capture_assessment.is_some() && self.credential_survey.is_some())
             || !self.capture.valid()
             || !window.filter.valid()

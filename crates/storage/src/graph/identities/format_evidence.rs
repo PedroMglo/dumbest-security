@@ -1,4 +1,7 @@
 //! Local declarations connecting a saved sample to one immutable identity event.
+#[cfg(test)]
+#[path = "format_evidence/local_tests.rs"]
+mod local_tests;
 mod verified;
 
 use super::{nanos, SqliteGraphCatalog};
@@ -91,7 +94,7 @@ impl Receipt {
             sequence: self.sequence,
             effective_ns: self.effective_ns,
             confidence: Confidence::Declared,
-            synthetic: true,
+            synthetic: verified::catalog_domain(db)? == DOMAIN,
             format_run: self.format_run,
             source_verification: validated.as_ref().and_then(|source| source.verification),
             sample: validated.map(|source| source.sample),
@@ -110,10 +113,17 @@ fn validate_source(
     effective_ns: i64,
     source: Option<(&RunId, u8)>,
 ) -> Result<Option<ValidatedSource>, StorageError> {
-    let active = db.query_row(
-        "SELECT asset>0 AND version>0 AND effective_ns<=?2 FROM identity_events WHERE event_id=?1",
-        params![event, effective_ns], |row| row.get::<_, bool>(0),
-    ).optional().map_err(|_| Corrupt)?;
+    let domain = verified::catalog_domain(db)?;
+    let active = db
+        .query_row(
+            "SELECT e.asset>0 AND e.version>0 AND e.effective_ns<=?2
+         FROM identity_events e JOIN history h USING(snapshot_id)
+         WHERE e.event_id=?1 AND h.domain_id=?3",
+            params![event, effective_ns, domain],
+            |row| row.get::<_, bool>(0),
+        )
+        .optional()
+        .map_err(|_| Corrupt)?;
     if active != Some(true) {
         return Err(InvalidRecord);
     }
@@ -130,6 +140,9 @@ fn validate_source(
         return Err(InvalidRecord);
     }
     let verification = verified::report_origin(db, run, event, position, &snapshot)?;
+    if domain != DOMAIN && verification.is_none() {
+        return Err(InvalidRecord);
+    }
     Ok(Some(ValidatedSource {
         sample,
         verification,
@@ -204,10 +217,7 @@ impl FormatJournal for SqliteGraphCatalog {
 
 impl SqliteGraphCatalog {
     fn require_identity_formats(&self) -> Result<(), StorageError> {
-        if !self.persistent
-            || self.domain != DOMAIN
-            || version(&self.connection)? < IDENTITY_FORMAT_EVIDENCE_VERSION
-        {
+        if !self.persistent || version(&self.connection)? < IDENTITY_FORMAT_EVIDENCE_VERSION {
             return Err(InvalidRecord);
         }
         Ok(())
@@ -318,9 +328,6 @@ impl SqliteGraphCatalog {
             .query_map([], Receipt::read)
             .map_err(|_| Corrupt)?;
         for row in rows {
-            if self.domain != DOMAIN {
-                return Err(Corrupt);
-            }
             row.map_err(|_| Corrupt)?.project(&self.connection)?;
         }
         verified::verify_origins(&self.connection)?;

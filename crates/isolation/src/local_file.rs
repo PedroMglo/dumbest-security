@@ -1293,7 +1293,13 @@ impl Input {
     fn reopen(self) -> Result<Self, GuardError> {
         let refused = GuardError::MountPolicy;
         let file =
-            File::open(format!("/proc/self/fd/{}", self.file.as_raw_fd())).map_err(|_| refused)?;
+            File::open(format!("/proc/self/fd/{}", self.file.as_raw_fd())).map_err(|error| {
+                if error.kind() == io::ErrorKind::PermissionDenied {
+                    GuardError::LocalReadDenied
+                } else {
+                    refused
+                }
+            })?;
         if self.mount_id != mount_id(&file)?
             || Sample::inspect(&file, self.before.size) != Some(self.before)
         {

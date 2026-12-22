@@ -1,7 +1,11 @@
-//! Pinned source identities for the supported SQLCipher build correction.
-pub const PACKAGE: &str = "libsqlite3-sys-0.38.2";
-pub const UPSTREAM_C: &str = "ea0bf0b08f688ca5d9312b2e33e7f81b3f4ae54b5016fb062ae1f2632a30a1b9";
-pub const HEADER: &str = "91190701218669c31d2f56835c98882074ad051f2d38afee9f5b9c35d8406149";
-pub const CORRECTED_C: &str = "6b62cb4bc2a72e08ea957d3c144d83530a2ae729b995a6c2c8bb87c6a77b758b";
-pub const MARKER: &str = "DUMBEST_SECURITY_WIDE_CIPHER_OFFSETS_V1";
-pub const PATCH: &[u8] = include_bytes!("sqlcipher-4.14.0-integrity-offset.patch");
+//! Reviewed native source identities for the SQLCipher preview.
+pub const SOURCE_NAME: &str = "sqlcipher-src";
+pub const SOURCE_VERSION: &str = "421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2";
+pub const SOURCE_PACKAGE: &str =
+    "sqlcipher-src-421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2";
+pub const AMALGAMATION: &str = "sqlcipher.c";
+pub const UPSTREAM_C: &str = "db565bf8e296879ea1056b77e2ea57a36c3272c0c17f93bbc893614628984c7b";
+pub const HEADER: &str = "e36eb6ed4de77e56a633866a8f84ed339785662d0cf79cf099f420b638bf28ec";
+pub const SOURCE_ID: &str =
+    "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6alt1";
+pub const PROFILE: &[u8] = include_bytes!("sqlcipher-build-inputs.rs");

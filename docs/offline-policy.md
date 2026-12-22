@@ -32,8 +32,8 @@ The native build excludes WAL with `SQLITE_OMIT_WAL`. Persistent catalog access
 checks that compile option on an in-memory connection before opening the catalog
 or reading its key. The preview inventory records and checks the omitted
 feature. Existing directory and sidecar checks remain mandatory. The
-[current advisory review](validation.md#refresh-the-advisory-review-and-exclude-wal)
-records the remaining dependency upgrade separately from this mitigation.
+[current advisory review](validation.md#upgrade-the-native-sqlcipher-source)
+records the completed native-source upgrade separately from this mitigation.
 
 The metadata walker retains a bounded record of enumerated directories and explicitly scanned regular files for a final check through the same mount policy. It compares their current type, device, inode, size, modification time and change time with the earlier observations. A changed requested root or an interrupted final check discards the scope and leaves partial coverage. During the final check for a one-time scan, a changed nested directory discards its subtree. Retaining observations from a sibling requires confirmation of its own binding and all of its recorded ancestor bindings within the scope. A watch pass discards the full scope when a binding changes. For overlapping scopes, one candidate per path carries the metadata and any file-version anchor from its last confirmed observation. The names, metadata, subtree ranges and compact repeat observations used for these checks share an independent 8 MiB accounting limit.
 

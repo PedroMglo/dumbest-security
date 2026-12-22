@@ -255,6 +255,7 @@ mod tests {
 
     pub(super) fn catalog() -> SqliteGraphCatalog {
         let mut db = SqliteGraphCatalog::in_memory(DOMAIN, ValidationMode::Catalog).unwrap();
+        db.bind_test_domain();
         db.connection
             .execute_batch(concat!(
                 include_str!("../../../../../../../../migrations/sqlite/0004_history.sql"),

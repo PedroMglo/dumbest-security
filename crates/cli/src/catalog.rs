@@ -917,9 +917,7 @@ pub fn query(
     if cmd == "declare-identity-format" {
         let dir = PathBuf::from(args.next()?);
         let keys = PathBuf::from(args.next()?);
-        if args.next()? != DOMAIN {
-            return None;
-        }
+        let domain = args.next()?.into_string().ok()?;
         let event = args.next()?.to_str()?.parse().ok()?;
         let prior = args.next()?.to_str()?.parse().ok()?;
         let effective = args.next()?;
@@ -935,7 +933,7 @@ pub fn query(
         if args.next().is_some() {
             return None;
         }
-        let mut catalog = edit_catalog(guard, &dir, &keys, DOMAIN)?;
+        let mut catalog = edit_catalog(guard, &dir, &keys, &domain)?;
         let sequence = catalog
             .declare_identity_format(
                 event,
@@ -944,7 +942,10 @@ pub fn query(
                 source.as_ref().map(|(run, position)| (run, *position)),
             )
             .ok()?;
-        return Some(json!({"sequence":sequence}));
+        return Some(crate::verified_format::catalog_provenance(
+            json!({"sequence":sequence}),
+            &domain,
+        ));
     }
     if matches!(
         cmd,
@@ -5578,7 +5579,10 @@ fn identities(
             )
             .ok()?
         };
-        return Some(json!({"schema_version":1,"sequence":seq}));
+        return Some(crate::verified_format::catalog_provenance(
+            json!({"schema_version":1,"sequence":seq}),
+            &s.domain,
+        ));
     }
     if cmd == "identity-at" {
         let s = Selection::parse(&mut args)?;
@@ -5594,7 +5598,10 @@ fn identities(
         }
         let db = read_catalog(guard, &s.dir, &s.keys, &s.domain)?;
         let decision = db.identity_at(&s.run, &occurrence, &at, through).ok()?;
-        return Some(json!({"schema_version":1,"result":decision}));
+        return Some(crate::verified_format::catalog_provenance(
+            json!({"schema_version":1,"result":decision}),
+            &s.domain,
+        ));
     }
     let dir = PathBuf::from(args.next()?);
     let keys = PathBuf::from(args.next()?);
@@ -5619,7 +5626,10 @@ fn identities(
         }
         let db = read_catalog(guard, &dir, &keys, &domain)?;
         let page = db.compare_identities(&first, &second, &at, filter).ok()?;
-        return Some(json!({"schema_version":1,"page":page}));
+        return Some(crate::verified_format::catalog_provenance(
+            json!({"schema_version":1,"page":page}),
+            &domain,
+        ));
     }
     let membership = if cmd == "members" {
         Some((
@@ -5638,5 +5648,8 @@ fn identities(
             after,
         )
         .ok()?;
-    Some(json!({"schema_version":1,"page":page}))
+    Some(crate::verified_format::catalog_provenance(
+        json!({"schema_version":1,"page":page}),
+        &domain,
+    ))
 }
