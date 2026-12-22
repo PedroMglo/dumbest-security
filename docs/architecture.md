@@ -1,6 +1,6 @@
 # Architecture and initial ADRs (2026-12-13)
 
-Status: Rust-native and pluggable storage direction accepted in [ADR-007](rust-storage-architecture.md). The retired Python prototype remains in Git history. No comparative benchmarks have been run. [ADR-006: offline-only](offline-policy.md) is mandatory and overrides prior network-capable designs.
+Status: Rust-native and pluggable storage direction accepted in [ADR-007](rust-storage-architecture.md). The retired Python prototype remains in Git history. [Validation](validation.md) records the synthetic benchmark comparisons and their scope. [ADR-006: offline-only](offline-policy.md) is mandatory and overrides prior network-capable designs.
 
 ## Product boundary
 

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "observed_at": "2026-03-01T00:00:00Z",
+  "encoding": "keybox",
+  "entries": [
+    {"key": 0, "blob": 0, "packet": 0, "role": "primary", "version": 4, "algorithm": "legacy_ed25519", "created_unix_seconds": 1700000000},
+    {"key": 0, "blob": 2, "packet": 0, "role": "primary", "version": 4, "algorithm": "legacy_ed25519", "created_unix_seconds": 1700000000},
+    {"key": 1, "blob": 2, "packet": 3, "role": "subkey", "version": 4, "algorithm": "ecdh", "created_unix_seconds": 1700000100}
+  ],
+  "keybox_coverage": {"openpgp_blobs": 2, "skipped_deleted_blobs": 1, "skipped_x509_blobs": 0}
+}

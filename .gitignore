@@ -12,9 +12,27 @@
 *.sqlite3
 *.db
 reports/
+# This source directory is not a generated report export.
+!/crates/storage/src/graph/reports/
+/crates/storage/src/graph/reports/*
+!/crates/storage/src/graph/reports/*.rs
 dist/
 build/
 
 # Rust local build output
 /target/
+/.build/
 .ds-synthetic-pg-*/
+
+# Reviewed synthetic test containers only. Keep other vaults ignored.
+!/fixtures/kdbx-argon2d-v1.kdbx
+!/fixtures/kdbx-argon2id-v1.kdbx
+!/fixtures/kdbx-authenticated-v1.kdbx
+!/fixtures/kdbx-comparison-earlier-rekeyed-v1.kdbx
+!/fixtures/kdbx-comparison-earlier-v1.kdbx
+!/fixtures/kdbx-comparison-later-rekeyed-v1.kdbx
+!/fixtures/kdbx-comparison-later-v1.kdbx
+!/fixtures/kdbx-inventory-v1.kdbx
+!/fixtures/kdbx-key-only-v1.kdbx
+!/fixtures/kdbx-legacy-inventory-v1.kdbx
+!/fixtures/kdbx-password-and-key-v1.kdbx

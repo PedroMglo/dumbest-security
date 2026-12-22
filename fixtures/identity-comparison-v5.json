@@ -1,0 +1,135 @@
+{
+  "schema_version": 5,
+  "before": [
+    {
+      "schema_version": 1,
+      "context": {
+        "asset": 7,
+        "effective_ns": 1700000003000000000,
+        "through": 3,
+        "after": 0,
+        "next_after": null,
+        "references_through": 2
+      },
+      "captures": [
+        {
+          "sequence": 1,
+          "started_ns": 1700000000000000000,
+          "completed_ns": 1700000001000000000,
+          "coverage": "complete",
+          "members": [
+            {
+              "ordinal": 0,
+              "sequence": 1,
+              "version": 5,
+              "effective_ns": 1700000002000000000,
+              "recorded_ns": 1700000002000000000,
+              "profile": "dotenv",
+              "registry_version": 2,
+              "reviewed_move": false
+            }
+          ]
+        }
+      ],
+      "references": [
+        {
+          "sequence": 1,
+          "declarations": [
+            {
+              "workload": 17,
+              "occurrence": 0,
+              "observed_ns": 1700000003000000000,
+              "valid_from_ns": 1700000002000000000,
+              "valid_to_ns": 1700000006000000000
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "after": [
+    {
+      "schema_version": 1,
+      "context": {
+        "asset": 7,
+        "effective_ns": 1700000008000000000,
+        "through": 3,
+        "after": 0,
+        "next_after": null,
+        "references_through": 2
+      },
+      "captures": [
+        {
+          "sequence": 2,
+          "started_ns": 1700000004000000000,
+          "completed_ns": 1700000005000000000,
+          "coverage": "complete",
+          "members": [
+            {
+              "ordinal": 1,
+              "sequence": 2,
+              "version": 8,
+              "effective_ns": 1700000006000000000,
+              "recorded_ns": 1700000006000000000,
+              "profile": "dotenv",
+              "registry_version": 2,
+              "reviewed_move": false
+            }
+          ]
+        }
+      ],
+      "references": [
+        {
+          "sequence": 2,
+          "declarations": [
+            {
+              "workload": 19,
+              "occurrence": 1,
+              "observed_ns": 1700000007000000000,
+              "valid_from_ns": 1700000006000000000
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "workload_reviews": [
+    {
+      "before": {
+        "capture": 1,
+        "workload": 17,
+        "ordinal": 0
+      },
+      "after": {
+        "capture": 2,
+        "workload": 19,
+        "ordinal": 1
+      },
+      "observed_ns": 1700000009000000000,
+      "object_location": "different_location"
+    }
+  ],
+  "membership_decisions": {
+    "items": [
+      {
+        "capture": 1,
+        "ordinal": 0,
+        "absent_at": "later",
+        "receipt": {
+          "event": 3,
+          "sequence": 3,
+          "asset": 0,
+          "version": 0,
+          "effective_ns": 1700000008000000000,
+          "recorded_ns": 1700000008000000000
+        }
+      },
+      {
+        "capture": 2,
+        "ordinal": 1,
+        "absent_at": "earlier",
+        "receipt": null
+      }
+    ]
+  }
+}

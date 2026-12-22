@@ -1,6 +1,8 @@
 //! Closed aggregate view over one authorized graph. No IDs, timestamps,
 //! free-text labels, paths or source handles in the response.
+pub use ds_domain::formats::{CredentialPattern, CredentialValueKind};
 use ds_domain::{
+    formats::{FormatEvidence, FormatTreeCoverage, FormatTreeSkips, FormatTreeWindow},
     graph::{Confidence, Coverage, Method, Node, ValidatedGraph},
     snapshot::Profile,
 };
@@ -35,6 +37,20 @@ pub struct Runs {
     pub unknown: usize,
 }
 
+#[derive(Default, Serialize)]
+pub struct FormatObservations {
+    pub by_format: BTreeMap<&'static str, usize>,
+    pub field_hint_observations: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefix_samples: Option<usize>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_credential_value_kind: BTreeMap<CredentialValueKind, usize>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_credential_pattern: BTreeMap<CredentialPattern, usize>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_sops_provider: BTreeMap<&'static str, usize>,
+}
+
 #[derive(Serialize)]
 pub struct Overview {
     pub inventory: Inventory,
@@ -43,6 +59,16 @@ pub struct Overview {
     pub observations: usize,
     pub filename_profiles: BTreeMap<&'static str, usize>,
     pub other_filename_observations: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unprofiled_occurrences: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synthetic_format_observations: Option<FormatObservations>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tree_coverage: Option<FormatTreeCoverage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tree_skips: Option<FormatTreeSkips>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tree_window: Option<FormatTreeWindow>,
     pub incomplete_source_coverage: bool,
     pub absence_is_not_proof: bool,
 }
@@ -85,20 +111,39 @@ impl Overview {
         }
         let mut filename_profiles = BTreeMap::new();
         let mut other_filename_observations = 0;
-        for obs in g
+        let mut unprofiled_occurrences = None;
+        for obs in &g.observations {
+            match Profile::from_observation(obs) {
+                Some(Profile::UnprofiledFile) => {
+                    *unprofiled_occurrences.get_or_insert(0) += 1;
+                }
+                Some(profile) => *filename_profiles.entry(profile.label()).or_default() += 1,
+                None if obs.method == Method::Filename => other_filename_observations += 1,
+                _ => {}
+            }
+        }
+        let mut synthetic_format_observations: Option<FormatObservations> = None;
+        for evidence in g
             .observations
             .iter()
-            .filter(|o| o.method == Method::Filename)
+            .filter_map(FormatEvidence::from_observation)
         {
-            let label = obs
-                .rule_id
-                .strip_prefix("profile.v1.")
-                .or_else(|| obs.rule_id.strip_prefix("profile.v2."))
-                .and_then(Profile::parse);
-            if let Some(profile) = label {
-                *filename_profiles.entry(profile.label()).or_default() += 1;
-            } else {
-                other_filename_observations += 1;
+            let counts = synthetic_format_observations.get_or_insert_default();
+            match evidence {
+                FormatEvidence::Detected(format) => {
+                    *counts.by_format.entry(format.label()).or_default() += 1;
+                }
+                FormatEvidence::PotentialCredentialField => counts.field_hint_observations += 1,
+                FormatEvidence::PrefixSample => *counts.prefix_samples.get_or_insert(0) += 1,
+                FormatEvidence::CredentialValue(kind) => {
+                    *counts.by_credential_value_kind.entry(kind).or_default() += 1;
+                }
+                FormatEvidence::CredentialPattern(pattern) => {
+                    *counts.by_credential_pattern.entry(pattern).or_default() += 1;
+                }
+                FormatEvidence::SopsProvider(provider) => {
+                    *counts.by_sops_provider.entry(provider.label()).or_default() += 1;
+                }
             }
         }
         Self {
@@ -108,6 +153,11 @@ impl Overview {
             observations: g.observations.len(),
             filename_profiles,
             other_filename_observations,
+            unprofiled_occurrences,
+            synthetic_format_observations,
+            tree_coverage: None,
+            tree_skips: None,
+            tree_window: None,
             incomplete_source_coverage: graph.has_incomplete_coverage(),
             absence_is_not_proof: true,
         }
@@ -128,8 +178,9 @@ mod tests {
         .unwrap();
         let mut raw = g.graph().clone();
         raw.relationships.clear();
-        raw.observations.truncate(3);
+        raw.observations.truncate(4);
         for (obs, rule) in raw.observations.iter_mut().zip([
+            "profile.v3.credential-config",
             "profile.v2.dotenv",
             "profile.v2.private-canary",
             "profile.v99.dotenv",
@@ -140,6 +191,43 @@ mod tests {
         let g = validate(raw, g.domain(), g.mode()).unwrap();
         let result = Overview::summarize(&g);
         assert_eq!(result.other_filename_observations, 2);
-        assert_eq!(result.filename_profiles, BTreeMap::from([("dotenv", 1)]));
+        assert_eq!(
+            result.filename_profiles,
+            BTreeMap::from([("credential-config", 1), ("dotenv", 1)])
+        );
+    }
+
+    #[test]
+    fn synthetic_format_counts_require_known_rules_and_method() {
+        let graph = decode(
+            include_bytes!("../../../fixtures/graph-v1.json"),
+            "domain.synthetic",
+            ValidationMode::Synthetic,
+        )
+        .unwrap();
+        let mut raw = graph.graph().clone();
+        raw.relationships.clear();
+        raw.observations.truncate(4);
+        assert_eq!(raw.observations.len(), 4);
+        for (observation, (rule, method)) in raw.observations.iter_mut().zip([
+            ("format.v5.json-object", Method::SyntheticTest),
+            (
+                "format.v5.potential-credential-field",
+                Method::SyntheticTest,
+            ),
+            ("format.v5.private-canary", Method::SyntheticTest),
+            ("format.v5.yaml", Method::Filename),
+        ]) {
+            observation.method = method;
+            observation.rule_id = rule.into();
+        }
+        let normalized = validate(raw, graph.domain(), graph.mode()).unwrap();
+        let counts = Overview::summarize(&normalized)
+            .synthetic_format_observations
+            .unwrap();
+        assert_eq!(counts.by_format, BTreeMap::from([("json-object", 1)]));
+        assert_eq!(counts.field_hint_observations, 1);
+        assert!(counts.by_credential_value_kind.is_empty());
+        assert!(FormatEvidence::from_rule_id("format.v6.credential-value-reference").is_none());
     }
 }

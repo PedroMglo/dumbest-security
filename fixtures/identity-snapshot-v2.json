@@ -1,0 +1,83 @@
+{
+  "schema_version": 2,
+  "context": {
+    "asset": 7,
+    "effective_ns": 1700000003000000000,
+    "through": 3,
+    "after": 0,
+    "next_after": null,
+    "references_through": 1
+  },
+  "captures": [
+    {
+      "sequence": 1,
+      "started_ns": 1700000000000000000,
+      "completed_ns": 1700000001000000000,
+      "coverage": "complete",
+      "members": [
+        {
+          "ordinal": 0,
+          "sequence": 1,
+          "version": 5,
+          "effective_ns": 1700000002000000000,
+          "recorded_ns": 1700000002000000000,
+          "profile": "dotenv",
+          "registry_version": 2,
+          "reviewed_move": false
+        },
+        {
+          "ordinal": 1,
+          "sequence": 2,
+          "version": 8,
+          "effective_ns": 1700000002000000000,
+          "recorded_ns": 1700000002000000000,
+          "profile": "structured-config",
+          "registry_version": 2,
+          "reviewed_move": false
+        }
+      ]
+    }
+  ],
+  "references": [
+    {
+      "sequence": 1,
+      "declarations": [
+        {
+          "workload": 17,
+          "occurrence": 1,
+          "observed_ns": 1700000003000000000,
+          "valid_from_ns": 1700000002000000000
+        },
+        {
+          "workload": 19,
+          "occurrence": 0,
+          "observed_ns": 1700000003000000000,
+          "valid_from_ns": 1700000002000000000
+        }
+      ]
+    }
+  ],
+  "formats": {
+    "through": 5,
+    "declarations": [
+      {
+        "membership_sequence": 1,
+        "sequence": 4,
+        "effective_ns": 1700000003000000000,
+        "sample": {
+          "position": 0,
+          "observed_at": "2023-11-14T22:13:22Z",
+          "rule_version": 10,
+          "prefix_only": true,
+          "observations": ["kdbx-header", "prefix-sample"]
+        }
+      },
+      {
+        "membership_sequence": 2,
+        "sequence": 5,
+        "effective_ns": 1700000003000000000,
+        "sample": null
+      }
+    ]
+  }
+}

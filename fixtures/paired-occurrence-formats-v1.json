@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "earlier": {"sequence":20,"completed_at":"2026-03-01T10:00:00Z","complete":true,"profile_registry_version":4,"candidates":5},
+  "later": {"sequence":7,"completed_at":"2026-03-02T10:00:00Z","complete":false,"profile_registry_version":4,"candidates":5},
+  "through": 22,
+  "credential_rule": "credential-value-literal",
+  "pairs": [
+    {
+      "earlier": {"position":{"ordinal":1,"profile":"unprofiled-file"},"observation":{
+        "sequence":1,"source_sequence":10,"sample":{"position":0,"observed_at":"2026-03-01T11:00:00Z","rule_version":24,"prefix_only":false,"observations":["json-object","potential-credential-field","credential-value-literal"]}
+      }},
+      "later": {"position":{"ordinal":4,"profile":"dotenv"},"observation":{
+        "sequence":11,"source_sequence":10,"sample":{"position":0,"observed_at":"2026-03-02T11:00:00Z","rule_version":24,"prefix_only":false,"observations":["json-object"]}
+      }}
+    },
+    {
+      "earlier": {"position":{"ordinal":2,"profile":"unprofiled-file"},"observation":{
+        "sequence":4,"source_sequence":30,"sample":{"position":0,"observed_at":"2026-03-01T11:00:00Z","rule_version":24,"prefix_only":true,"observations":["sqlite-header","prefix-sample"]}
+      }},
+      "later": {"position":{"ordinal":3,"profile":"unprofiled-file"},"observation":{
+        "sequence":12,"source_sequence":31,"sample":{"position":0,"observed_at":"2026-03-02T11:00:00Z","rule_version":24,"prefix_only":true,"observations":["zip-header","prefix-sample"]}
+      }}
+    },
+    {
+      "earlier": {"position":{"ordinal":3,"profile":"dotenv"},"observation":null},
+      "later": {"position":{"ordinal":0,"profile":"dotenv"},"observation":{
+        "sequence":16,"source_sequence":41,"sample":{"position":0,"observed_at":"2026-03-02T11:00:00Z","rule_version":24,"prefix_only":false,"observations":["assignment-text"]}
+      }}
+    }
+  ]
+}

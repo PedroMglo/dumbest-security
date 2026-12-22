@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "alignment": {
+    "services": [{"earlier": 1, "later": 2}],
+    "targets": [
+      {"earlier": 1, "later": 3},
+      {"earlier": 2, "later": 1},
+      {"earlier": 3, "later": 2}
+    ]
+  },
+  "earlier": {
+    "schema_version": 5,
+    "format": {
+      "schema_version": 1,
+      "rule_version": 21,
+      "observed_at": "2026-03-01T00:00:00Z",
+      "samples": [
+        ["compose_manifest", true],
+        ["json_object", true],
+        ["other_text", false],
+        ["other_text", false],
+        ["other_text", false]
+      ],
+      "credential_value_kinds": [2, 4, 0, 0, 0]
+    },
+    "references": [
+      {"workload": 1, "occurrence": 1, "observed_ns": 1772323200000000000, "valid_from_ns": 1772323200000000000},
+      {"workload": 1, "occurrence": 2, "observed_ns": 1772323200000000000, "valid_from_ns": 1772323200000000000},
+      {"workload": 2, "occurrence": 4, "observed_ns": 1772323200000000000, "valid_from_ns": 1772323200000000000}
+    ],
+    "compose_secrets": {
+      "bindings": [
+        {"workload": 1, "occurrence": 1, "usage": "service"},
+        {"workload": 1, "occurrence": 2, "usage": "build"},
+        {"workload": 2, "occurrence": 4, "usage": "build"}
+      ],
+      "services": [
+        {
+          "service": {"missing_definition": 0, "unselected_file": 1, "deferred": 0},
+          "build": {"missing_definition": 0, "unselected_file": 0, "deferred": 0}
+        },
+        {
+          "service": {"missing_definition": 0, "unselected_file": 0, "deferred": 0},
+          "build": {"missing_definition": 0, "unselected_file": 0, "deferred": 0}
+        }
+      ]
+    }
+  },
+  "later": {
+    "schema_version": 5,
+    "format": {
+      "schema_version": 1,
+      "rule_version": 21,
+      "observed_at": "2026-03-02T00:00:00Z",
+      "samples": [
+        ["compose_manifest", true],
+        ["other_text", false],
+        ["other_text", false],
+        ["json_object", true],
+        ["other_text", false]
+      ],
+      "credential_value_kinds": [2, 0, 0, 1, 0]
+    },
+    "references": [
+      {"workload": 2, "occurrence": 2, "observed_ns": 1772409600000000000, "valid_from_ns": 1772409600000000000},
+      {"workload": 2, "occurrence": 3, "observed_ns": 1772409600000000000, "valid_from_ns": 1772409600000000000},
+      {"workload": 1, "occurrence": 4, "observed_ns": 1772409600000000000, "valid_from_ns": 1772409600000000000}
+    ],
+    "compose_secrets": {
+      "bindings": [
+        {"workload": 2, "occurrence": 2, "usage": "service"},
+        {"workload": 2, "occurrence": 3, "usage": "service_and_build"},
+        {"workload": 1, "occurrence": 4, "usage": "service"}
+      ],
+      "services": [
+        {
+          "service": {"missing_definition": 0, "unselected_file": 0, "deferred": 0},
+          "build": {"missing_definition": 0, "unselected_file": 0, "deferred": 0}
+        },
+        {
+          "service": {"missing_definition": 1, "unselected_file": 0, "deferred": 0},
+          "build": {"missing_definition": 0, "unselected_file": 0, "deferred": 1}
+        }
+      ]
+    }
+  }
+}

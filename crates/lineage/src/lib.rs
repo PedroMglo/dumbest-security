@@ -1,13 +1,17 @@
 #![forbid(unsafe_code)]
 //! Evidence-aware local lineage and conservative impact traversal.
 pub mod catalog;
+pub mod format_impact;
 pub mod identity;
+mod impact_paths;
+pub mod kubernetes;
 pub mod plan;
 pub mod references;
 pub mod timeline;
 
 use chrono::{DateTime, FixedOffset};
 use ds_domain::graph::{timestamp, Confidence, GraphError, Node, Relation, ValidatedGraph};
+pub use impact_paths::{impact_paths, ImpactPath, ImpactPaths, ImpactStep};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::OnceLock;
@@ -121,10 +125,22 @@ fn visible(
     Ok(lo.as_ref().is_none_or(|a| a <= t) && hi.as_ref().is_none_or(|b| t < b))
 }
 fn structural_links(graph: &ValidatedGraph) -> Vec<(String, String, Structural)> {
+    // A documented membership assertion supplies the confidence for that
+    // association. An implicit copy of the same edge would make a declaration
+    // appear confirmed, or bring a filtered assertion back into the view.
+    let asserted_memberships: BTreeSet<_> = graph
+        .graph()
+        .relationships
+        .iter()
+        .filter(|r| matches!(r.relation, Relation::VersionOf | Relation::OccurrenceOf))
+        .map(|r| (r.from_id.as_str(), r.to_id.as_str()))
+        .collect();
     let mut out = Vec::new();
     for n in &graph.graph().nodes {
         match n {
-            Node::Version { id, asset_id, .. } => {
+            Node::Version { id, asset_id, .. }
+                if !asserted_memberships.contains(&(id.as_str(), asset_id.as_str())) =>
+            {
                 out.push((asset_id.clone(), id.clone(), Structural::AssetVersion))
             }
             Node::Occurrence {
@@ -134,7 +150,10 @@ fn structural_links(graph: &ValidatedGraph) -> Vec<(String, String, Structural)>
                 ..
             } => {
                 out.push((source_id.clone(), id.clone(), Structural::SourceOccurrence));
-                if let Some(v) = version_id {
+                if let Some(v) = version_id
+                    .as_ref()
+                    .filter(|v| !asserted_memberships.contains(&(id.as_str(), v.as_str())))
+                {
                     out.push((v.clone(), id.clone(), Structural::VersionOccurrence));
                 }
             }
@@ -255,7 +274,7 @@ fn dependency_edges<'a>(
     for r in assertions {
         let (from, to, confirmed) = match r.relation {
             R::ConsumedBy => (&r.from_id, &r.to_id, r.confidence == Confidence::Confirmed),
-            R::References | R::DependsOn | R::SignedBy => {
+            R::References | R::DependsOn | R::SignedBy | R::VersionOf | R::OccurrenceOf => {
                 (&r.to_id, &r.from_id, r.confidence == Confidence::Confirmed)
             }
             R::AccessedBy => (&r.from_id, &r.to_id, false),
@@ -322,6 +341,24 @@ fn walk(
     limits: Limits,
     includes_unversioned_structure: bool,
 ) -> Result<QueryResult, QueryError> {
+    walk_with_predecessors(
+        graph,
+        root,
+        adj,
+        limits,
+        includes_unversioned_structure,
+        None,
+    )
+}
+
+fn walk_with_predecessors<'a>(
+    graph: &ValidatedGraph,
+    root: &str,
+    adj: &'a Adjacency,
+    limits: Limits,
+    includes_unversioned_structure: bool,
+    mut predecessors: Option<&mut impact_paths::Predecessors<'a>>,
+) -> Result<QueryResult, QueryError> {
     if !limits.valid() {
         return Err(QueryError::InvalidLimits);
     }
@@ -379,6 +416,12 @@ fn walk(
             item.min_hops = item.min_hops.min(depth + 1);
             item.confirmed_path_found |= next_strong;
             if visited.insert(state) {
+                if let Some(predecessors) = &mut predecessors {
+                    predecessors.insert(
+                        (arc.to.clone(), next_strong),
+                        ((id.clone(), strong), &arc.link),
+                    );
+                }
                 queue.push_back((arc.to.clone(), next_strong, depth + 1));
             }
         }
@@ -462,6 +505,66 @@ mod tests {
             .reached
             .iter()
             .any(|x| x.id == "v.a2" || x.id == "workload.demo"));
+    }
+
+    #[test]
+    fn declared_membership_has_no_implicit_confirmed_shortcut() {
+        use ds_domain::{
+            graph::{Coverage, ScanRun},
+            identity_lineage::{project, Capture, Member},
+            snapshot::Profile,
+        };
+        let start = "2026-03-01T00:00:00Z";
+        let recorded = "2026-03-02T00:00:00Z";
+        let ns = |at| timestamp(at).unwrap().timestamp_nanos_opt().unwrap();
+        let graph = project(
+            "domain.test",
+            7,
+            vec![Capture {
+                sequence: 1,
+                run: ScanRun {
+                    id: "run.sample".into(),
+                    source_id: "source.sample".into(),
+                    started_at: start.into(),
+                    completed_at: Some(start.into()),
+                    coverage: Coverage::Complete,
+                },
+                members: vec![Member {
+                    ordinal: 0,
+                    sequence: 1,
+                    version: 5,
+                    effective_ns: ns(start),
+                    recorded_ns: ns(recorded),
+                    profile: Profile::Dotenv,
+                    registry_version: 2,
+                    reviewed_move: false,
+                }],
+            }],
+        )
+        .unwrap();
+        let current =
+            neighborhood(&graph, "asset.7", Direction::Both, None, Limits::default()).unwrap();
+        assert!(current
+            .reached
+            .iter()
+            .any(|r| r.id == "occ.1.00000" && !r.confirmed_path_found));
+        assert!(!current.links.iter().any(|link| matches!(
+            link,
+            Link::Structure {
+                relation: Structural::AssetVersion | Structural::VersionOccurrence,
+                ..
+            }
+        )));
+        let old =
+            timeline::impact_at(&graph, "asset.7", start, Some(start), Limits::default()).unwrap();
+        assert!(old.links.is_empty());
+        let backdated =
+            timeline::impact_at(&graph, "asset.7", start, Some(recorded), Limits::default())
+                .unwrap();
+        assert!(backdated
+            .reached
+            .iter()
+            .any(|r| r.id == "occ.1.00000" && !r.confirmed_path_found));
     }
 
     #[test]

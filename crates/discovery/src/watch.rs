@@ -1,9 +1,11 @@
 //! Short-lived metadata watch. Kernel events are invalidations only. Never
 //! use an event name as a path or infer file identity from rename cookies.
-use super::{denied, linux, normalize, Limits};
-use ds_domain::{coverage::Summary, Candidate, ScanReport};
-use ds_isolation::OfflineGuard;
-use serde::Serialize;
+use super::{denied, linux, normalize, profiles::Registry, Limits, ScanOptions};
+use ds_domain::{
+    coverage::Summary, file_objects::FileObjectCapture, Candidate, ScanReport, SkipReason,
+};
+use ds_isolation::{MountPolicy, OfflineGuard};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::CString,
@@ -142,7 +144,7 @@ impl Subscriptions {
         }
         Ok(())
     }
-    pub(super) fn record(&mut self, path: &Path, len: u64, matched: bool) {
+    pub(super) fn record(&mut self, path: &Path, len: u64, filename_matched: bool, retained: bool) {
         let Some(dir) = path.parent().and_then(|p| self.dirs.get_mut(p)) else {
             self.failed = true;
             return;
@@ -150,10 +152,11 @@ impl Subscriptions {
         let counts = &mut dir.counts;
         counts.files += 1;
         counts.logical += len;
-        if matched {
-            counts.path_bytes += path.as_os_str().len();
-        } else {
+        if !filename_matched {
             counts.unknown += 1;
+        }
+        if retained {
+            counts.path_bytes += path.as_os_str().len();
         }
     }
     pub(super) fn remember(&mut self, path: &Path, candidate: &Candidate) {
@@ -202,6 +205,7 @@ impl Subscriptions {
         dirty: &Batch,
         end: Instant,
         cancel: &AtomicBool,
+        registry: Registry,
     ) -> Option<(ScanReport, u64)> {
         if dirty.overflow || dirty.rebuild || dirty.changed.is_empty() {
             return None;
@@ -216,15 +220,21 @@ impl Subscriptions {
             let report = linux::traverse(
                 guard,
                 std::slice::from_ref(&path),
-                true,
-                Limits {
-                    entries: left,
-                    time: end.checked_duration_since(Instant::now())?,
-                    ..limits
+                ScanOptions {
+                    recursive: true,
+                    limits: Limits {
+                        entries: left,
+                        time: end.checked_duration_since(Instant::now())?,
+                        ..limits
+                    },
+                    registry,
                 },
                 cancel,
                 &mut |_| {},
-                Some(self),
+                linux::ScanAttachment {
+                    watch: Some(self),
+                    ..Default::default()
+                },
             )
             .ok()?;
             if !report.complete_within_requested_scope
@@ -238,7 +248,18 @@ impl Subscriptions {
             self.refreshing = None;
             checked += report.visited;
         }
-        let mut report = ScanReport::default();
+        // A live watch descriptor can remain attached to a directory that
+        // acquired a covering mount. Validate clean names before reusing them.
+        for path in self.dirs.keys() {
+            if cancel.load(Ordering::Relaxed) || Instant::now() >= end {
+                return None;
+            }
+            self.verify(&guard.target(path).ok()?, path).ok()?;
+        }
+        let mut report = ScanReport {
+            profile_registry_version: registry.version(),
+            ..Default::default()
+        };
         let mut path_bytes = 0;
         let mut logical = 0u64;
         for dir in self.dirs.values() {
@@ -250,7 +271,7 @@ impl Subscriptions {
             logical = logical.checked_add(c.logical)?;
         }
         if report.visited > limits.entries
-            || path_bytes > linux::PATH_BUDGET
+            || path_bytes > crate::MAX_SCAN_PATH_BYTES
             || logical > limits.logical_bytes
         {
             return None;
@@ -288,7 +309,8 @@ impl Subscriptions {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Update {
     pub pass: u32,
     pub selective: bool,
@@ -298,7 +320,7 @@ pub struct Update {
     pub changed_during_scan: bool,
     pub coverage: Summary,
 }
-#[derive(Serialize, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum End {
     Elapsed,
@@ -337,7 +359,46 @@ pub fn follow_reports(
     dir: &Path,
     seconds: u32,
     cancel: &AtomicBool,
+    emit: impl FnMut(Update, &ScanReport, std::time::SystemTime) -> io::Result<()>,
+) -> io::Result<End> {
+    follow_reports_with_registry(guard, dir, seconds, cancel, Registry::default(), emit)
+}
+
+pub fn follow_reports_with_registry(
+    guard: &OfflineGuard,
+    dir: &Path,
+    seconds: u32,
+    cancel: &AtomicBool,
+    registry: Registry,
     mut emit: impl FnMut(Update, &ScanReport, std::time::SystemTime) -> io::Result<()>,
+) -> io::Result<End> {
+    follow_captures(
+        guard,
+        dir,
+        seconds,
+        cancel,
+        registry,
+        None,
+        |update, report, _, started| emit(update, report, started),
+    )
+}
+
+/// When tracking file objects, every emitted pass obtains fresh versions in
+/// the same walk as its candidates. Cached directory counts are used only by
+/// metadata-only watches.
+pub fn follow_captures(
+    guard: &OfflineGuard,
+    dir: &Path,
+    seconds: u32,
+    cancel: &AtomicBool,
+    registry: Registry,
+    boot_id: Option<[u8; 36]>,
+    mut emit: impl FnMut(
+        Update,
+        &ScanReport,
+        Option<&FileObjectCapture>,
+        std::time::SystemTime,
+    ) -> io::Result<()>,
 ) -> io::Result<End> {
     if !(1..=60).contains(&seconds) {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -351,7 +412,9 @@ pub fn follow_reports(
     let mut partial = false;
     let mut watches = Subscriptions::new(&root, &path)?;
     let mut reusable = false;
+    let mut previous_mounts = scan_mounts(guard)?;
     for pass in 1..=MAX_PASSES {
+        let mut capture = boot_id.map(FileObjectCapture::with_version_diagnostics);
         let start = std::time::SystemTime::now();
         if cancel.load(Ordering::Relaxed) {
             return Ok(End::Cancelled);
@@ -361,13 +424,22 @@ pub fn follow_reports(
         if time.is_zero() {
             return Ok(End::Unstable);
         }
-        let refreshed = if reusable {
-            watches.refresh(guard, &dirty, end, cancel)
+        let mounts = scan_mounts(guard)?;
+        let refreshed = if reusable
+            && capture.is_none()
+            && !mounts.changes_since(&previous_mounts).affects(&path)
+        {
+            let refreshed = watches.refresh(guard, &dirty, end, cancel, registry);
+            if scan_mounts(guard)?.changes_since(&mounts).affects(&path) {
+                None
+            } else {
+                refreshed
+            }
         } else {
             None
         };
         let selective = refreshed.is_some();
-        let (report, entries_checked) = if let Some(values) = refreshed {
+        let (mut report, entries_checked) = if let Some(values) = refreshed {
             values
         } else {
             if pass > 1 {
@@ -377,27 +449,54 @@ pub fn follow_reports(
             if time.is_zero() {
                 return Ok(End::Unstable);
             }
+            let mut attachment = linux::ScanAttachment {
+                watch: Some(&mut watches),
+                ..Default::default()
+            };
+            if let Some(capture) = capture.as_mut() {
+                attachment.file_objects = Some(&mut capture.objects);
+                attachment.version_diagnostics = capture.version_diagnostics.as_mut();
+            }
             let report = linux::traverse(
                 guard,
                 std::slice::from_ref(&path),
-                true,
-                Limits {
-                    time,
-                    ..Default::default()
+                ScanOptions {
+                    recursive: true,
+                    limits: Limits {
+                        time,
+                        ..Default::default()
+                    },
+                    registry,
                 },
                 cancel,
                 &mut |_| {},
-                Some(&mut watches),
+                attachment,
             )
             .map_err(|_| io::ErrorKind::PermissionDenied)?;
             let checked = report.visited;
             (report, checked)
         };
-        let coverage = Summary::from_scan(&report).ok_or(io::ErrorKind::InvalidData)?;
         unchanged(guard, &path, &root)?;
+        let mut pending = watches.pending()?;
+        if scan_mounts(guard)?.changes_since(&mounts).affects(&path) {
+            report.candidates.clear();
+            report.version_tracking = report.version_tracking.map(|_| Default::default());
+            if let Some(capture) = &mut capture {
+                capture.objects.clear();
+                if let Some(diagnostics) = capture.version_diagnostics.as_mut() {
+                    diagnostics.reasons.clear();
+                    diagnostics.hard_link_groups.clear();
+                }
+            }
+            if !report.skipped.contains_key(&SkipReason::ChangedDuringScan) {
+                report.skip(SkipReason::ChangedDuringScan);
+            }
+            pending.dirty = true;
+            pending.rebuild = true;
+        }
+        let coverage = Summary::from_scan(&report).ok_or(io::ErrorKind::InvalidData)?;
         reusable = coverage.complete_within_requested_scope;
         partial |= !coverage.complete_within_requested_scope;
-        let pending = watches.pending()?;
         emit(
             Update {
                 pass,
@@ -409,6 +508,7 @@ pub fn follow_reports(
                 coverage,
             },
             &report,
+            capture.as_ref(),
             start,
         )?;
         if cancel.load(Ordering::Relaxed) {
@@ -417,6 +517,7 @@ pub fn follow_reports(
         if watches.dirs.is_empty() {
             return Ok(End::Partial);
         }
+        previous_mounts = mounts;
         dirty = pending;
         loop {
             let remaining = end.saturating_duration_since(Instant::now());
@@ -430,6 +531,14 @@ pub fn follow_reports(
             dirty.overflow |= batch.overflow;
             dirty.rebuild |= batch.rebuild;
             dirty.changed.extend(batch.changed);
+            if !dirty.dirty
+                && scan_mounts(guard)?
+                    .changes_since(&previous_mounts)
+                    .affects(&path)
+            {
+                dirty.dirty = true;
+                dirty.rebuild = true;
+            }
             if Instant::now() >= end {
                 return Ok(if dirty.dirty {
                     End::Unstable
@@ -445,6 +554,12 @@ pub fn follow_reports(
         }
     }
     Ok(End::PassLimit)
+}
+
+fn scan_mounts(guard: &OfflineGuard) -> io::Result<MountPolicy> {
+    guard
+        .scan_mount_snapshot()
+        .map_err(|_| io::ErrorKind::PermissionDenied.into())
 }
 
 #[cfg(test)]

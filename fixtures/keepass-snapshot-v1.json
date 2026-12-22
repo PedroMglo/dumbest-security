@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "observed_at": "2026-03-01T00:00:00Z",
+  "inventory": {
+    "groups": [{"parent": null}, {"parent": 0}],
+    "entries": [{
+      "group": 1,
+      "current": {"password_field": "protected", "modified_unix_seconds": 1772323200},
+      "history": [
+        {"password_field": "absent", "modified_unix_seconds": 1767225600},
+        {"password_field": "present", "modified_unix_seconds": 1769904000}
+      ]
+    }],
+    "attachments": 1
+  }
+}

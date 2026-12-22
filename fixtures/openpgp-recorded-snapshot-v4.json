@@ -1,0 +1,21 @@
+{
+  "schema_version": 4,
+  "capture": {"sequence":17,"completed_at":"2026-02-28T00:00:00Z","complete":false,"profile_registry_version":4,"candidates":4},
+  "files": [
+    {"ordinal":0,"inventory":{
+      "observed_at":"2026-03-01T00:00:00Z","encoding":"keybox",
+      "entries":[[0,0,0,"primary",4,"rsa",1700000000],[1,0,3,"subkey",4,"rsa",1700000100]],
+      "keybox_coverage":{"openpgp_blobs":1,"skipped_deleted_blobs":0,"skipped_x509_blobs":0},
+      "bindings":[[0,1,4,1700000100,false]]
+    },"groups":[0,1]},
+    {"ordinal":2,"inventory":{
+      "observed_at":"2026-03-01T00:00:00Z","encoding":"armor",
+      "entries":[[0,null,0,"primary",6,"ed25519",1700000000],[1,null,1,"primary",4,"rsa",1700000000],[2,null,4,"subkey",4,"rsa",1700000100]],
+      "bindings":[]
+    },"groups":[2,0,1]},
+    {"ordinal":3,"inventory":{
+      "observed_at":"2026-03-01T00:00:00Z","encoding":"keybox","entries":[],
+      "keybox_coverage":{"openpgp_blobs":0,"skipped_deleted_blobs":0,"skipped_x509_blobs":0},"bindings":[]
+    },"groups":[]}
+  ]
+}

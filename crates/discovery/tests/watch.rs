@@ -1,7 +1,10 @@
 #![forbid(unsafe_code)]
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn main() {
-    use ds_discovery::watch::{follow, End};
+    use ds_discovery::{
+        profiles::Registry,
+        watch::{follow, follow_reports_with_registry, End},
+    };
     use std::{
         fs,
         os::unix::fs::DirBuilderExt,
@@ -37,7 +40,8 @@ fn main() {
                 assert!(event.selective);
                 assert_eq!(event.entries_checked, 2);
                 assert_eq!(event.coverage.unmatched_regular_file_visits, 1);
-                assert_eq!(event.coverage.unique_candidates, 0);
+                assert_eq!(event.coverage.unique_candidates, 1);
+                assert_eq!(event.coverage.unprofiled_candidates, Some(1));
                 cancel.store(true, Ordering::Relaxed);
             }
             _ => panic!("unexpected watch pass"),
@@ -46,6 +50,38 @@ fn main() {
     })
     .unwrap();
     assert_eq!(last, 3);
+    assert_eq!(end, End::Cancelled);
+    cancel.store(false, Ordering::Relaxed);
+    let registry = Registry::from_version(ds_domain::UNPROFILED_INVENTORY_VERSION).unwrap();
+    let end =
+        follow_reports_with_registry(&guard, &dir, 5, &cancel, registry, |update, report, _| {
+            assert_eq!(update.coverage.unique_candidates, 1);
+            match update.pass {
+                1 => {
+                    assert_eq!(update.coverage.unmatched_regular_file_visits, 1);
+                    assert_eq!(update.coverage.unprofiled_candidates, Some(1));
+                    assert_eq!(
+                        report.candidates[0].evidence,
+                        ds_domain::Evidence::MetadataOnly
+                    );
+                    fs::rename(nested.join("unknown"), nested.join("known.env"))?;
+                }
+                2 => {
+                    assert!(update.selective);
+                    assert_eq!(update.coverage.unmatched_regular_file_visits, 0);
+                    assert_eq!(update.coverage.unprofiled_candidates, Some(0));
+                    assert_eq!(
+                        report.candidates[0].evidence,
+                        ds_domain::Evidence::FilenameOnly
+                    );
+                    fs::rename(nested.join("known.env"), nested.join("unknown"))?;
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                _ => panic!("unexpected watch pass"),
+            }
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(end, End::Cancelled);
     cancel.store(false, Ordering::Relaxed);
     // Two changes in different directories and a quiet sibling. Compare
@@ -75,11 +111,13 @@ fn main() {
             }
             2 => {
                 assert!(update.selective && update.entries_checked < 10);
-                assert_eq!(update.coverage.unique_candidates, 252);
+                assert_eq!(update.coverage.unique_candidates, 253);
                 fs::rename(nested.join("one.json"), dir.join("moved.unknown"))?;
             }
             3 => {
                 assert!(update.selective && update.entries_checked < 10);
+                assert_eq!(update.coverage.unique_candidates, 253);
+                assert_eq!(update.coverage.unprofiled_candidates, Some(2));
                 std::os::unix::fs::symlink(&quiet, nested.join("alias"))?;
             }
             4 => {

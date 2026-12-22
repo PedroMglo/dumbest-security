@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Dumbest Security
+Comment=Explore local security asset lineage
+TryExec=dumbest-security-desktop
+Exec=dumbest-security-desktop --demo
+Terminal=false
+Categories=System;Security;

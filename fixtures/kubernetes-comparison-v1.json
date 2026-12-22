@@ -1,0 +1,234 @@
+{
+  "compared_at": "2026-03-03T00:00:00Z",
+  "earlier": {
+    "observed_at": "2026-03-01T00:00:00Z",
+    "schema_version": 1,
+    "secrets": [
+      {
+        "keys": 2,
+        "name": 1,
+        "scope": 1
+      },
+      {
+        "keys": 1,
+        "name": 1,
+        "scope": 2
+      },
+      {
+        "keys": 1,
+        "name": 1,
+        "scope": 3
+      }
+    ],
+    "skipped_objects": 1,
+    "workloads": [
+      {
+        "scope": 1,
+        "selectors": [
+          {
+            "key": 2,
+            "location": "environment_key",
+            "optional": false,
+            "secret": 1
+          },
+          {
+            "key": 3,
+            "location": "environment_key",
+            "optional": true,
+            "secret": 1
+          },
+          {
+            "key": 0,
+            "location": "environment_source",
+            "optional": false,
+            "secret": 1
+          },
+          {
+            "key": 0,
+            "location": "environment_source",
+            "optional": true,
+            "secret": 2
+          },
+          {
+            "key": 1,
+            "location": "secret_volume",
+            "optional": false,
+            "secret": 1
+          },
+          {
+            "key": 0,
+            "location": "projected_volume",
+            "optional": false,
+            "secret": 1
+          }
+        ]
+      },
+      {
+        "scope": 3,
+        "selectors": [
+          {
+            "key": 0,
+            "location": "image_pull",
+            "optional": false,
+            "secret": 1
+          }
+        ]
+      }
+    ]
+  },
+  "later": {
+    "observed_at": "2026-03-02T00:00:00Z",
+    "schema_version": 1,
+    "secrets": [
+      {
+        "keys": 1,
+        "name": 1,
+        "scope": 1
+      },
+      {
+        "keys": 1,
+        "name": 1,
+        "scope": 2
+      },
+      {
+        "keys": 2,
+        "name": 2,
+        "scope": 2
+      }
+    ],
+    "skipped_objects": 0,
+    "workloads": [
+      {
+        "scope": 3,
+        "selectors": [
+          {
+            "key": 0,
+            "location": "image_pull",
+            "optional": false,
+            "secret": 1
+          }
+        ]
+      },
+      {
+        "scope": 2,
+        "selectors": [
+          {
+            "key": 2,
+            "location": "environment_key",
+            "optional": false,
+            "secret": 2
+          },
+          {
+            "key": 3,
+            "location": "environment_key",
+            "optional": false,
+            "secret": 2
+          },
+          {
+            "key": 0,
+            "location": "environment_source",
+            "optional": true,
+            "secret": 1
+          },
+          {
+            "key": 0,
+            "location": "environment_source",
+            "optional": false,
+            "secret": 2
+          },
+          {
+            "key": 0,
+            "location": "projected_volume",
+            "optional": false,
+            "secret": 2
+          },
+          {
+            "key": 0,
+            "location": "image_pull",
+            "optional": false,
+            "secret": 2
+          }
+        ]
+      }
+    ]
+  },
+  "schema_version": 1,
+  "scopes": [
+    {
+      "scope": {
+        "earlier": 1,
+        "later": 2
+      },
+      "secrets": [
+        {
+          "keys": [
+            {
+              "earlier": 1,
+              "later": 1
+            },
+            {
+              "earlier": 2,
+              "later": 3
+            },
+            {
+              "earlier": 3,
+              "later": 2
+            }
+          ],
+          "name": {
+            "earlier": 1,
+            "later": 2
+          }
+        },
+        {
+          "keys": [],
+          "name": {
+            "earlier": 2,
+            "later": 1
+          }
+        }
+      ]
+    },
+    {
+      "scope": {
+        "earlier": 2,
+        "later": 1
+      },
+      "secrets": [
+        {
+          "keys": [
+            {
+              "earlier": 1,
+              "later": 1
+            }
+          ],
+          "name": {
+            "earlier": 1,
+            "later": 1
+          }
+        }
+      ]
+    },
+    {
+      "scope": {
+        "earlier": 3,
+        "later": 3
+      },
+      "secrets": [
+        {
+          "keys": [],
+          "name": {
+            "earlier": 1,
+            "later": 1
+          }
+        }
+      ]
+    }
+  ],
+  "workloads": [
+    {
+      "earlier": 1,
+      "later": 2
+    }
+  ]
+}

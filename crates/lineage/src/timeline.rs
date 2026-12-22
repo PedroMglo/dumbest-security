@@ -1,6 +1,7 @@
 //! Two time axes for recorded assertions. Absence of a valid_from cannot
 //! justify projecting a fact earlier than its first observation.
 use super::{QueryError, ValidatedGraph};
+use chrono::{DateTime, FixedOffset};
 use ds_domain::graph::{timestamp, Node, Relationship};
 use serde::Serialize;
 
@@ -72,34 +73,7 @@ pub fn compare<'a>(
         if !(member(&r.from_id) || member(&r.to_id)) {
             continue;
         }
-        let observed = time(&r.observed_at)?;
-        if observed > known {
-            continue;
-        }
-        let effective_start = r.valid_from.as_deref().unwrap_or(&r.observed_at);
-        let from = time(effective_start)?;
-        let to = r.valid_to.as_deref().map(time).transpose()?;
-        // Never invent an interval for a record observed after an already
-        // expired end with no recorded start.
-        if from > b || to.is_some_and(|t| t <= a || t <= from) {
-            continue;
-        }
-        let transition = match (from <= a, to.is_none_or(|t| t > b)) {
-            (true, true) => Transition::PresentAtBoth,
-            (true, false) => Transition::Ended,
-            (false, true) => Transition::Began,
-            (false, false) => Transition::Transient,
-        };
-        changes.push((
-            from,
-            Item {
-                assertion: r,
-                transition,
-                effective_start,
-                start_from_observation: r.valid_from.is_none(),
-                learned_after_start: observed > a,
-            },
-        ));
+        changes.extend(assertion_in_window(r, &a, &b, &known)?);
     }
     changes.sort_by(|(t, x), (u, y)| t.cmp(u).then_with(|| x.assertion.id.cmp(&y.assertion.id)));
     let total = changes.len();
@@ -111,6 +85,45 @@ pub fn compare<'a>(
         snapshot_membership_only: true,
         absence_is_not_proof: true,
     })
+}
+
+pub(crate) fn assertion_in_window<'a>(
+    assertion: &'a Relationship,
+    start: &DateTime<FixedOffset>,
+    end: &DateTime<FixedOffset>,
+    known: &DateTime<FixedOffset>,
+) -> Result<Option<(DateTime<FixedOffset>, Item<'a>)>, QueryError> {
+    let time = |value: &str| timestamp(value).map_err(|_| QueryError::InvalidTime);
+    let observed = time(&assertion.observed_at)?;
+    if observed > *known {
+        return Ok(None);
+    }
+    let effective_start = assertion
+        .valid_from
+        .as_deref()
+        .unwrap_or(&assertion.observed_at);
+    let from = time(effective_start)?;
+    let to = assertion.valid_to.as_deref().map(time).transpose()?;
+    // An assertion without an explicit start can be observed after it expired.
+    if from > *end || to.is_some_and(|time| time <= *start || time <= from) {
+        return Ok(None);
+    }
+    let transition = match (from <= *start, to.is_none_or(|time| time > *end)) {
+        (true, true) => Transition::PresentAtBoth,
+        (true, false) => Transition::Ended,
+        (false, true) => Transition::Began,
+        (false, false) => Transition::Transient,
+    };
+    Ok(Some((
+        from,
+        Item {
+            assertion,
+            transition,
+            effective_start,
+            start_from_observation: assertion.valid_from.is_none(),
+            learned_after_start: observed > *start,
+        },
+    )))
 }
 
 use super::{dependency_edges, walk, Limits, QueryResult};
@@ -129,18 +142,31 @@ pub fn impact_at(
     let t = time(at)?;
     let mut visible = Vec::new();
     for r in &g.graph().relationships {
-        if time(&r.observed_at)? <= known
-            && time(r.valid_from.as_deref().unwrap_or(&r.observed_at))? <= t
-            && r.valid_to
-                .as_deref()
-                .map(time)
-                .transpose()?
-                .is_none_or(|to| t < to)
-        {
+        if assertion_visible_at(r, &t, &known)? {
             visible.push(r);
         }
     }
     walk(g, id, &dependency_edges(g, visible), limits, true)
+}
+
+pub(crate) fn assertion_visible_at(
+    relationship: &Relationship,
+    effective: &DateTime<FixedOffset>,
+    known: &DateTime<FixedOffset>,
+) -> Result<bool, QueryError> {
+    let time = |value: &str| timestamp(value).map_err(|_| QueryError::InvalidTime);
+    let start = relationship
+        .valid_from
+        .as_deref()
+        .unwrap_or(&relationship.observed_at);
+    Ok(time(&relationship.observed_at)? <= *known
+        && time(start)? <= *effective
+        && relationship
+            .valid_to
+            .as_deref()
+            .map(time)
+            .transpose()?
+            .is_none_or(|end| *effective < end))
 }
 
 #[derive(Serialize)]
@@ -157,6 +183,38 @@ pub struct ImpactDiff {
     pub end: String,
 }
 
+#[derive(Serialize)]
+pub struct ImpactChanges {
+    pub gained: Vec<String>,
+    pub lost: Vec<String>,
+    pub changed: Vec<String>,
+}
+
+impl ImpactChanges {
+    /// Compare reachability and path support for a common root. Callers must
+    /// also account for any input page limits when composing the graphs.
+    pub fn between(before: &QueryResult, after: &QueryResult) -> Option<Self> {
+        use std::collections::BTreeMap;
+        if before.root != after.root || before.truncated || after.truncated {
+            return None;
+        }
+        let mut old: BTreeMap<_, _> = before.reached.iter().map(|n| (&n.id, n)).collect();
+        let (mut gained, mut changed) = (Vec::new(), Vec::new());
+        for n in &after.reached {
+            match old.remove(&n.id) {
+                None => gained.push(n.id.clone()),
+                Some(previous) if n != previous => changed.push(n.id.clone()),
+                _ => {}
+            }
+        }
+        Some(Self {
+            gained,
+            lost: old.into_keys().cloned().collect(),
+            changed,
+        })
+    }
+}
+
 /// Fix the knowledge horizon for both endpoints. A truncated traversal can
 /// hide shorter or stronger paths, so withhold all derived changes in that case.
 pub fn impact_diff(
@@ -167,7 +225,6 @@ pub fn impact_diff(
     known_at: Option<&str>,
     limits: Limits,
 ) -> Result<ImpactDiff, QueryError> {
-    use std::collections::BTreeMap;
     if timestamp(start).map_err(|_| QueryError::InvalidTime)?
         >= timestamp(end).map_err(|_| QueryError::InvalidTime)?
     {
@@ -176,19 +233,17 @@ pub fn impact_diff(
     let known = known_at.unwrap_or(end);
     let before = impact_at(g, id, start, Some(known), limits)?;
     let after = impact_at(g, id, end, Some(known), limits)?;
-    let traversal_complete = !(before.truncated || after.truncated);
-    let (mut gained, mut lost, mut changed) = (vec![], vec![], vec![]);
-    if traversal_complete {
-        let mut old: BTreeMap<_, _> = before.reached.iter().map(|n| (&n.id, n)).collect();
-        for n in &after.reached {
-            match old.remove(&n.id) {
-                None => gained.push(n.id.clone()),
-                Some(previous) if n != previous => changed.push(n.id.clone()),
-                _ => {}
-            }
-        }
-        lost.extend(old.into_keys().cloned());
-    }
+    let changes = ImpactChanges::between(&before, &after);
+    let traversal_complete = changes.is_some();
+    let ImpactChanges {
+        gained,
+        lost,
+        changed,
+    } = changes.unwrap_or(ImpactChanges {
+        gained: Vec::new(),
+        lost: Vec::new(),
+        changed: Vec::new(),
+    });
     Ok(ImpactDiff {
         before,
         after,

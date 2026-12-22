@@ -2,11 +2,17 @@
 use ds_sdk::{ImpactDiff, Limits, Session, Timeline};
 use egui::{Color32, Ui};
 
-fn path_label(query: &ds_sdk::QueryResult, id: &str) -> String {
-    match query.reached.iter().find(|n| n.id == id) {
+pub(super) fn path_label(query: &ds_sdk::QueryResult, id: &str) -> String {
+    let node = query
+        .reached
+        .binary_search_by(|node| node.id.as_str().cmp(id))
+        .ok()
+        .and_then(|index| query.reached.get(index));
+    match node {
         Some(n) => format!(
-            "{} hops, {}",
+            "{} {}, {}",
             n.min_hops,
+            if n.min_hops == 1 { "hop" } else { "hops" },
             if n.confirmed_path_found {
                 "confirmed or structural path"
             } else {

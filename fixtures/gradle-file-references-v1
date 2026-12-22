@@ -1,0 +1,9 @@
+! Synthetic static Gradle file references
+systemProp.javax.net.ssl.keyStore=synthetic-jks-trust-v1.bin
+systemProp.javax.net.ssl.keyStoreType=JKS
+systemProp.javax.net.ssl.trustStore=unselected-CANARY.jks
+org.gradle.jvmargs=-Xmx128m \
+  -Djavax.net.ssl.keyStore="synthetic-jks-trust-v1.bin" \
+  -Djavax.net.ssl.trustStore=${SYNTHETIC_CA}
+signing.secretKeyRingFile=openpgp-keybox-v1.kbx
+repoPassword=SYNTHETIC-GRADLE-CANARY

@@ -1,0 +1,24 @@
+{
+  "schema_version": 5,
+  "observed_at": "2026-03-01T00:00:00Z",
+  "input_kind": "known_hosts",
+  "entries": [
+    {"key": 0, "algorithm": "ed25519", "options_present": false},
+    {"key": 1, "algorithm": "rsa", "options_present": false},
+    {"key": 0, "algorithm": "ed25519", "options_present": false}
+  ],
+  "hosts": [["key", false], ["key", true], ["revoked", false]],
+  "recorded_sources": {
+    "capture": {
+      "sequence": 17,
+      "completed_at": "2026-02-28T00:00:00Z",
+      "complete": false,
+      "profile_registry_version": 4,
+      "candidates": 4
+    },
+    "files": [
+      {"ordinal": 1, "lines": [3, 5]},
+      {"ordinal": 0, "lines": [2]}
+    ]
+  }
+}

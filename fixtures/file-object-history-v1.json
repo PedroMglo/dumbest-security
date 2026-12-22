@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "origin": {
+    "sequence": 1, "completed_at": "2026-03-01T00:00:00Z", "complete": true,
+    "profile_registry_version": 2, "candidates": 1
+  },
+  "occurrence": {"ordinal": 0, "profile": "dotenv"},
+  "through": 5,
+  "after": 1,
+  "items": [
+    {
+      "capture": {
+        "sequence": 2, "completed_at": "2026-03-02T00:00:00Z", "complete": true,
+        "profile_registry_version": 2, "candidates": 1
+      },
+      "location": {"position": {"ordinal": 0, "profile": "dotenv"}, "metadata_changed": false, "object": "same_tag"},
+      "object": {
+        "status": "matched", "position": {"ordinal": 0, "profile": "dotenv"},
+        "same_path": true, "metadata_changed": false, "modified_time_changed": false
+      }
+    },
+    {
+      "capture": {
+        "sequence": 3, "completed_at": "2026-03-03T00:00:00Z", "complete": true,
+        "profile_registry_version": 2, "candidates": 2
+      },
+      "location": {"position": {"ordinal": 0, "profile": "dotenv"}, "metadata_changed": false, "object": "different_tag"},
+      "object": {
+        "status": "matched", "position": {"ordinal": 1, "profile": "dotenv"},
+        "same_path": false, "metadata_changed": false, "modified_time_changed": true
+      }
+    },
+    {
+      "capture": {
+        "sequence": 4, "completed_at": "2026-03-04T00:00:00Z", "complete": false,
+        "profile_registry_version": 2, "candidates": 0
+      },
+      "location": null,
+      "object": {"status": "no_tag_match"}
+    },
+    {
+      "capture": {
+        "sequence": 5, "completed_at": "2026-03-05T00:00:00Z", "complete": true,
+        "profile_registry_version": 2, "candidates": 0
+      },
+      "location": null,
+      "object": {"status": "unavailable", "reason": "target_untracked"}
+    }
+  ],
+  "next_after": null
+}

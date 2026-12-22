@@ -2,12 +2,23 @@
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn main() {
     use std::{
-        io::{Read, Write},
+        io::Write,
         os::unix::process::ExitStatusExt,
         process::{Command, Stdio},
     };
+    const LARGE: usize = 24 * 1024 + 7;
     let mode = std::env::args().nth(1);
-    if let Some(mode) = mode.filter(|m| matches!(m.as_str(), "--null" | "--pipe" | "--timeout")) {
+    if let Some(mode) = mode.filter(|m| {
+        matches!(
+            m.as_str(),
+            "--null"
+                | "--pipe"
+                | "--timeout"
+                | "--fixed-window"
+                | "--bounded-overflow"
+                | "--bounded-exact"
+        )
+    }) {
         let guard = ds_isolation::OfflineGuard::enter().unwrap();
         if mode == "--null" {
             assert!(guard.restrict_to_snapshot_pipe().is_err());
@@ -17,9 +28,43 @@ fn main() {
             // SAFETY: single-threaded disposable test, one-second deadline.
             unsafe { libc::alarm(1) };
         }
-        guard.restrict_to_snapshot_pipe().unwrap();
+        let pipe = guard.restrict_to_snapshot_pipe().unwrap();
+        if mode == "--bounded-exact" {
+            let bytes = pipe.read(LARGE).unwrap();
+            assert_eq!(bytes.len(), LARGE);
+            assert!(bytes
+                .iter()
+                .enumerate()
+                .all(|(index, &byte)| byte == (index % 251) as u8));
+            return;
+        }
+        if matches!(mode.as_str(), "--fixed-window" | "--bounded-overflow") {
+            let tail = if mode == "--fixed-window" {
+                let mut bytes = [0; 2];
+                assert_eq!(pipe.read_into(&mut bytes), Some(2));
+                assert_eq!(bytes, *b"AB");
+                &b"CDEF"[..]
+            } else {
+                assert!(pipe.read(2).is_none());
+                &b"DEF"[..]
+            };
+            let mut raw = [0u8; 4];
+            // SAFETY: fd 0 is the authorized pipe. A direct read checks what
+            // remains in the kernel rather than any process-local stdin buffer.
+            let count = unsafe {
+                libc::syscall(
+                    libc::SYS_read,
+                    libc::c_long::from(libc::STDIN_FILENO),
+                    raw.as_mut_ptr(),
+                    raw.len(),
+                )
+            };
+            assert_eq!(count as usize, tail.len());
+            assert_eq!(&raw[..tail.len()], tail);
+            return;
+        }
         let mut input = [0u8; 2];
-        std::io::stdin().read_exact(&mut input).unwrap();
+        assert_eq!(pipe.read_into(&mut input), Some(2));
         assert_eq!(&input, b"ok");
         let denied = || {
             assert_eq!(
@@ -55,6 +100,26 @@ fn main() {
                 );
                 denied();
             }
+            let map = |bytes| {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    bytes,
+                    libc::PROT_NONE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            let page = map(4096);
+            assert_ne!(page, libc::MAP_FAILED);
+            assert_eq!(libc::munmap(page, 4096), 0);
+            // Reserve address space only. The existing worker mappings
+            // must make this exceed the hard 256 MiB limit.
+            assert_eq!(map(256 * 1024 * 1024), libc::MAP_FAILED);
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::ENOMEM)
+            );
         }
         std::io::stdout().write_all(b"accepted\n").unwrap();
         return;
@@ -78,8 +143,30 @@ fn main() {
     let result = child.wait_with_output().unwrap();
     assert!(result.status.success() && result.stderr.is_empty());
     assert_eq!(result.stdout, b"accepted\n");
+    let large: Vec<_> = (0..LARGE).map(|index| (index % 251) as u8).collect();
+    for (mode, input) in [
+        ("--fixed-window", &b"ABCDEF"[..]),
+        ("--bounded-overflow", &b"ABCDEF"[..]),
+        ("--bounded-exact", large.as_slice()),
+    ] {
+        let mut child = command(mode).stdin(Stdio::piped()).spawn().unwrap();
+        let mut writer = child.stdin.take();
+        writer.as_mut().unwrap().write_all(input).unwrap();
+        // An exact-size message needs EOF. The fixed window and the over-limit
+        // reader must both stop while the pipe writer remains open.
+        if mode == "--bounded-exact" {
+            drop(writer.take());
+        }
+        let result = child.wait_with_output().unwrap();
+        drop(writer);
+        assert!(
+            result.status.success() && result.stdout.is_empty() && result.stderr.is_empty(),
+            "{result:?}"
+        );
+    }
     let mut blocked = command("--timeout").stdin(Stdio::piped()).spawn().unwrap();
-    let writer = blocked.stdin.take().unwrap();
+    let mut writer = blocked.stdin.take().unwrap();
+    writer.write_all(b"o").unwrap();
     let result = blocked.wait_with_output().unwrap();
     drop(writer);
     assert_eq!(result.status.signal(), Some(libc::SIGALRM));

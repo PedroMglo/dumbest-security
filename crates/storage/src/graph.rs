@@ -1,12 +1,26 @@
 //! Domain-scoped snapshots, revalidated on every read.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod aws_profile_comparisons;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod cargo_registry_comparisons;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod gnupg_keyring_comparisons;
 pub mod history;
 pub mod identities;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod keys;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod local;
+pub mod moves;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod partition_capture;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod portable_lineage;
 pub mod reconcile;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod reports;
 pub mod reviews;
+pub mod triage;
 use crate::StorageError;
 use ds_domain::{
     graph::{self, Graph, ValidatedGraph, ValidationMode, MAX_GRAPH_BYTES},
@@ -14,6 +28,8 @@ use ds_domain::{
 };
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use keys::init_key;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use reports::{TlsConfigurationKind, TlsKeyFileHistory};
 use rusqlite::{params, Connection, OptionalExtension};
 
 const MIGRATION: &str = include_str!("../../../migrations/sqlite/0002_graph_snapshots.sql");

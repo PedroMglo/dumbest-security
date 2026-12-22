@@ -1,6 +1,6 @@
 //! Project only registry-backed observations into one local scan snapshot.
 //! Opaque indices refer to canonical candidate order within that snapshot.
-use crate::profiles::{PROFILES, REGISTRY_VERSION};
+use crate::profiles::Registry;
 use ds_domain::{
     coverage::Summary,
     graph::{GraphError, ValidatedGraph},
@@ -13,17 +13,19 @@ pub fn snapshot(
     start: &str,
     end: &str,
 ) -> Result<ValidatedGraph, GraphError> {
-    if !report.structurally_valid() || report.profile_registry_version != REGISTRY_VERSION {
+    let registry = Registry::from_version(report.profile_registry_version)
+        .ok_or(GraphError::InvalidEvidence)?;
+    if !report.structurally_valid() {
         return Err(GraphError::InvalidEvidence);
     }
     if report.candidates.len() > ds_domain::snapshot::MAX_PROFILES {
         return Err(GraphError::Limit);
     }
-    if report.candidates.iter().any(|c| {
-        !PROFILES
-            .iter()
-            .any(|p| p.id == c.profile_id && p.kind == c.kind)
-    }) {
+    if report
+        .candidates
+        .iter()
+        .any(|c| !registry.contains(&c.profile_id, c.kind))
+    {
         return Err(GraphError::InvalidEvidence);
     }
     let summary = Summary::from_scan(report).ok_or(GraphError::InvalidEvidence)?;
@@ -65,7 +67,10 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(g.graph().observations[0].rule_id, "profile.v2.dotenv");
+        assert_eq!(
+            g.graph().observations[0].rule_id,
+            format!("profile.v{}.dotenv", r.profile_registry_version)
+        );
         assert!(g.graph().relationships.is_empty());
         r.candidates[0].profile_id = "unreviewed".into();
         assert_eq!(

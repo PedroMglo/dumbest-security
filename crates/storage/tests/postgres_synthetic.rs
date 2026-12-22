@@ -20,6 +20,8 @@ fn isolated_socket_migrations_constraints_and_rollback() {
     assert!(!pg.sql("INSERT INTO occurrences VALUES ('missing',1,'configuration_candidate','dotenv',0,'filename_only')"));
     assert!(!pg.sql("INSERT INTO occurrences VALUES ('s1',0,'configuration_candidate','dotenv',0,'filename_only')"));
     assert!(!pg.sql("INSERT INTO scan_runs VALUES ('s2',1,true,2,0,1)"));
+    assert!(pg.sql("INSERT INTO scan_runs VALUES ('s3',1,true,1,1,3)"));
+    assert!(!pg.sql("INSERT INTO scan_runs VALUES ('future',1,true,1,1,4)"));
     assert!(!pg.sql(
         "INSERT INTO graph_snapshots VALUES ('s1','domain.synthetic','synthetic',1,''::bytea)"
     ));

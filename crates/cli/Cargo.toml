@@ -19,5 +19,31 @@ serde_json.workspace = true
 workspace = true
 
 [dev-dependencies]
+data-encoding = "2"
 libc.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }
+sha2 = { version = "0.10", default-features = false }
+
+[[test]]
+name = "gnupg_ownertrust_worker"
+harness = false
+
+[[test]]
+name = "git_credential_worker"
+harness = false
+
+[[test]]
+name = "ansible_vault_worker"
+harness = false
+
+[[test]]
+name = "tls_config_worker"
+harness = false
+
+[[test]]
+name = "x509_request_worker"
+harness = false
+
+[[test]]
+name = "guest_catalog_interruption"
+harness = false

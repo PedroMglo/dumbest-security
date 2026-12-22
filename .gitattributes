@@ -1,0 +1,2 @@
+# Unified diff context lines retain their required single-space prefix.
+tools/sqlcipher-4.14.0-integrity-offset.patch whitespace=-blank-at-eol

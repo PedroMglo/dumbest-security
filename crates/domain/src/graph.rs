@@ -1,6 +1,7 @@
 //! Strict Rust transport and semantic validation for graph-v1.
 //! No filesystem, network, secret access or automatic identity inference.
 //! Validation of shapes is not a proof of truthful evidence or sanitized input.
+use crate::wire::{self, Object};
 use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -225,6 +226,7 @@ pub enum Relation {
     ManagedBy,
     DependsOn,
     ReusesValueOf,
+    SameEntryAs,
     AccessedBy,
     VersionOf,
     OccurrenceOf,
@@ -268,8 +270,11 @@ pub struct Relationship {
 pub struct Graph {
     pub schema_version: u32,
     pub nodes: Vec<Node>,
+    #[serde(deserialize_with = "wire::records")]
     pub scan_runs: Vec<ScanRun>,
+    #[serde(deserialize_with = "wire::records")]
     pub observations: Vec<Observation>,
+    #[serde(deserialize_with = "wire::records")]
     pub relationships: Vec<Relationship>,
 }
 
@@ -284,6 +289,9 @@ pub struct ValidatedGraph {
 impl ValidatedGraph {
     pub fn graph(&self) -> &Graph {
         &self.graph
+    }
+    pub(crate) fn into_graph(self) -> Graph {
+        self.graph
     }
     pub fn domain(&self) -> &str {
         &self.domain
@@ -327,13 +335,35 @@ pub fn timestamp(s: &str) -> Result<DateTime<FixedOffset>, GraphError> {
     if s.len() > 64 {
         return Err(GraphError::InvalidTime);
     }
-    // chrono handles offsets, leap years, fractional seconds and comparison.
-    // The full JSON Schema format validator is still a separate release gate.
     DateTime::parse_from_rfc3339(s).map_err(|_| GraphError::InvalidTime)
 }
+
+fn graph_timestamp(s: &str) -> Result<DateTime<FixedOffset>, GraphError> {
+    let date = timestamp(s)?;
+    const DAY_SECONDS: i64 = 24 * 60 * 60;
+    // Chrono accepts a space separator, a Unicode minus and second 60 outside
+    // the last minute of a UTC day. Graph-v1 uses the JSON Schema date-time form.
+    if !s.is_ascii()
+        || !matches!(s.as_bytes().get(10), Some(b'T' | b't'))
+        || (s.as_bytes().get(17..19) == Some(b"60")
+            && date.timestamp().rem_euclid(DAY_SECONDS) != DAY_SECONDS - 1)
+    {
+        return Err(GraphError::InvalidTime);
+    }
+    Ok(date)
+}
+
+/// Check the declared capture times against the comparison time.
+pub fn capture_order(earlier: &str, later: &str, compared: &str) -> Option<()> {
+    let earlier = timestamp(earlier).ok()?;
+    let later = timestamp(later).ok()?;
+    let compared = timestamp(compared).ok()?;
+    (earlier < later && later <= compared).then_some(())
+}
+
 fn interval(from: Option<&str>, to: Option<&str>) -> Result<(), GraphError> {
-    let a = from.map(timestamp).transpose()?;
-    let b = to.map(timestamp).transpose()?;
+    let a = from.map(graph_timestamp).transpose()?;
+    let b = to.map(graph_timestamp).transpose()?;
     if let (Some(a), Some(b)) = (a, b) {
         if a >= b {
             return Err(GraphError::InvalidTime);
@@ -350,7 +380,8 @@ pub fn decode(
     if bytes.len() > MAX_GRAPH_BYTES {
         return Err(GraphError::Limit);
     }
-    let graph: Graph = serde_json::from_slice(bytes).map_err(|_| GraphError::Malformed)?;
+    let Object(graph): Object<Graph> =
+        serde_json::from_slice(bytes).map_err(|_| GraphError::Malformed)?;
     validate(graph, domain, mode)
 }
 
@@ -433,6 +464,10 @@ fn endpoint_valid(r: &Relationship, from: &Node, to: &Node) -> bool {
         }
         R::DependsOn => !matches!(a, K::Activity) && !matches!(b, K::Activity),
         R::ReusesValueOf => a == K::Version && b == K::Version,
+        R::SameEntryAs => {
+            let keepass_entry = |node: &Node| matches!(node, Node::Asset { asset_type, .. } if asset_type == "keepass-entry");
+            keepass_entry(from) && keepass_entry(to)
+        }
         R::AccessedBy => a == K::Occurrence && b == K::Workload,
         R::VersionOf => {
             matches!(from, Node::Version{asset_id,..} if asset_id == to.id()) && b == K::Asset
@@ -562,8 +597,12 @@ pub fn validate(
     for run in &graph.scan_runs {
         register(&run.id)?;
         expect_kind(&nodes, &run.source_id, NodeKind::Source)?;
-        let started = timestamp(&run.started_at)?;
-        let ended = run.completed_at.as_deref().map(timestamp).transpose()?;
+        let started = graph_timestamp(&run.started_at)?;
+        let ended = run
+            .completed_at
+            .as_deref()
+            .map(graph_timestamp)
+            .transpose()?;
         if ended.as_ref().is_some_and(|end| end < &started)
             || (run.coverage == Coverage::Complete && ended.is_none())
         {
@@ -580,7 +619,7 @@ pub fn validate(
         if o.method == Method::SyntheticTest && mode == ValidationMode::Catalog {
             return Err(GraphError::SyntheticEvidence);
         }
-        let at = timestamp(&o.observed_at)?;
+        let at = graph_timestamp(&o.observed_at)?;
         let (start, end) = runs
             .get(o.scan_run_id.as_str())
             .ok_or(GraphError::UnknownReference)?;
@@ -597,7 +636,7 @@ pub fn validate(
             return Err(GraphError::InvalidEndpoint);
         }
         interval(r.valid_from.as_deref(), r.valid_to.as_deref())?;
-        let at = timestamp(&r.observed_at)?;
+        let at = graph_timestamp(&r.observed_at)?;
         if r.observation_ids.is_empty() || r.observation_ids.len() > MAX_EVIDENCE_PER_EDGE {
             return Err(GraphError::InvalidEvidence);
         }

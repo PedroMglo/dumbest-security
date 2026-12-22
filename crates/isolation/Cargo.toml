@@ -7,6 +7,10 @@ publish.workspace = true
 
 [dependencies]
 libc.workspace = true
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+
+[features]
+postgres-connect-synthetic = []
 
 [lints]
 workspace = true
@@ -18,3 +22,8 @@ harness = false
 [[test]]
 name = "snapshot_pipe"
 harness = false
+
+[[test]]
+name = "postgres_connect"
+harness = false
+required-features = ["postgres-connect-synthetic"]

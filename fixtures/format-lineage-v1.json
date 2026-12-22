@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "format": {
+    "schema_version": 3,
+    "rule_version": 15,
+    "observed_at": "2026-03-01T00:00:00Z",
+    "samples": [["json_object", true], ["ssh_public_keys", false]],
+    "tree_coverage": {
+      "entries_visited": 3, "files_classified": 2, "skipped_oversized": 1, "skipped_sample_limit": 0
+    },
+    "credential_value_kinds": [4, 0],
+    "filename": {"registry_version": 2, "profiles": [null, "ssh-public"]}
+  },
+  "references": [
+    {"workload": 7, "occurrence": 0, "observed_ns": 1772323200000000000, "valid_from_ns": 1772323200000000000, "valid_to_ns": 1772496000000000000},
+    {"workload": 9, "occurrence": 0, "observed_ns": 1772323200000000000, "valid_from_ns": 1772496000000000000},
+    {"workload": 8, "occurrence": 1, "observed_ns": 1772323200000000000, "valid_from_ns": 1772323200000000000}
+  ]
+}

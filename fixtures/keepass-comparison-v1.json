@@ -1,0 +1,98 @@
+{
+  "compared_at": "2026-03-03T00:00:00Z",
+  "earlier": {
+    "inventory": {
+      "attachments": 0,
+      "entries": [
+        {
+          "current": {
+            "modified_unix_seconds": 1772323200,
+            "password_field": "protected"
+          },
+          "group": 1,
+          "history": [
+            {
+              "modified_unix_seconds": 1767225600,
+              "password_field": "protected"
+            },
+            {
+              "modified_unix_seconds": 1769904000,
+              "password_field": "protected"
+            }
+          ]
+        },
+        {
+          "current": {
+            "modified_unix_seconds": 1797258828,
+            "password_field": "protected"
+          },
+          "group": 1,
+          "history": []
+        }
+      ],
+      "groups": [
+        {
+          "parent": null
+        },
+        {
+          "parent": 0
+        }
+      ]
+    },
+    "observed_at": "2026-03-01T00:00:00Z",
+    "schema_version": 1
+  },
+  "later": {
+    "inventory": {
+      "attachments": 0,
+      "entries": [
+        {
+          "current": {
+            "modified_unix_seconds": 1797258828,
+            "password_field": "protected"
+          },
+          "group": 0,
+          "history": []
+        },
+        {
+          "current": {
+            "modified_unix_seconds": 1797258828,
+            "password_field": "protected"
+          },
+          "group": 1,
+          "history": [
+            {
+              "modified_unix_seconds": 1767225600,
+              "password_field": "protected"
+            },
+            {
+              "modified_unix_seconds": 1769904000,
+              "password_field": "protected"
+            },
+            {
+              "modified_unix_seconds": 1772323200,
+              "password_field": "protected"
+            }
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "parent": null
+        },
+        {
+          "parent": 0
+        }
+      ]
+    },
+    "observed_at": "2026-03-02T00:00:00Z",
+    "schema_version": 1
+  },
+  "matches": [
+    {
+      "earlier": 0,
+      "later": 1
+    }
+  ],
+  "schema_version": 1
+}

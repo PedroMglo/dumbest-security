@@ -1,0 +1,12 @@
+# Synthetic publishing settings
+[distutils]
+index-servers =
+    testing
+
+[testing]
+repository = https://packages.example.invalid/upload/
+username = CANARY-account
+password = %(CANARY_UPLOAD)s
+
+[unused]
+password = CANARY-not-selected

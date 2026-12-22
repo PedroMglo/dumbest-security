@@ -1,0 +1,77 @@
+//! Bind a recorded KeePass inventory to the scan chosen for transfer.
+use super::{KeepassSnapshot, MAX_SNAPSHOT_BYTES};
+use crate::{
+    snapshot::{self, Snapshot},
+    wire::{self, Object},
+};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_SOURCE_BYTES: usize = snapshot::MAX_BYTES + MAX_SNAPSHOT_BYTES + 1024;
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    schema_version: u8,
+    scan_run: u32,
+    #[serde(deserialize_with = "wire::record")]
+    scan: Snapshot,
+    #[serde(deserialize_with = "wire::record")]
+    inventory: KeepassSnapshot,
+}
+
+impl Source {
+    pub fn new(scan_run: u32, scan: Snapshot, inventory: KeepassSnapshot) -> Option<Self> {
+        let source = Self {
+            schema_version: 1,
+            scan_run,
+            scan,
+            inventory,
+        };
+        source.valid().then_some(source)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > MAX_SOURCE_BYTES {
+            return None;
+        }
+        let Object(source): Object<Self> = serde_json::from_slice(bytes).ok()?;
+        source.valid().then_some(source)
+    }
+
+    pub fn encode(&self) -> Option<Vec<u8>> {
+        if !self.valid() {
+            return None;
+        }
+        let bytes = serde_json::to_vec(self).ok()?;
+        (bytes.len() <= MAX_SOURCE_BYTES).then_some(bytes)
+    }
+
+    pub fn scan_run(&self) -> u32 {
+        self.scan_run
+    }
+
+    pub fn scan(&self) -> &Snapshot {
+        &self.scan
+    }
+
+    pub fn inventory(&self) -> &KeepassSnapshot {
+        &self.inventory
+    }
+
+    fn valid(&self) -> bool {
+        self.schema_version == 1
+            && self.scan_run > 0
+            && self.scan.graph().is_ok()
+            && self.inventory.validate().is_some()
+            && matches_capture(&self.scan, &self.inventory)
+    }
+}
+
+pub fn matches_capture(scan: &Snapshot, inventory: &KeepassSnapshot) -> bool {
+    inventory.recorded_source().is_some_and(|source| {
+        source.capture.matches_scan(scan)
+            && source
+                .ordinals()
+                .all(|ordinal| scan.profile_at(ordinal).is_some())
+    })
+}

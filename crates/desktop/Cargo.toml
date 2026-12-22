@@ -9,6 +9,20 @@ publish.workspace = true
 ds-sdk.workspace = true
 egui = { version = "0.31", default-features = false, features = ["default_fonts"] }
 
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+ds-domain = { workspace = true, optional = true }
+ds-isolation = { workspace = true, optional = true }
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland"], optional = true }
+softbuffer = { version = "0.4", default-features = false, features = ["wayland"], optional = true }
+
+[features]
+native-window = ["dep:ds-domain", "dep:ds-isolation", "dep:winit", "dep:softbuffer"]
+
+[[bin]]
+name = "dumbest-security-desktop"
+path = "src/native/main.rs"
+required-features = ["native-window"]
+
 [dev-dependencies]
 ds-domain.workspace = true
 ds-isolation.workspace = true

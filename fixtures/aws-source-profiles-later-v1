@@ -1,0 +1,29 @@
+[profile SYNTHETIC-WRAPPER-CANARY]
+source_profile = default
+
+[profile SYNTHETIC-MISSING-CANARY]
+source_profile = SYNTHETIC-PROVIDER-CANARY
+
+[profile SYNTHETIC-AMBIGUOUS-CANARY]
+source_profile = SYNTHETIC-DUPLICATED-CANARY
+
+[profile SYNTHETIC-CYCLE-A-CANARY]
+source_profile = SYNTHETIC-CYCLE-B-CANARY
+
+[profile SYNTHETIC-CYCLE-B-CANARY]
+source_profile = default
+
+[profile SYNTHETIC-SELF-CANARY]
+source_profile = SYNTHETIC-SELF-CANARY
+
+[profile SYNTHETIC-EMPTY-CANARY]
+region = synthetic-region
+
+[profile SYNTHETIC-DEFERRED-CANARY]
+source_profile = ${SYNTHETIC_PROFILE_CANARY}
+
+[SYNTHETIC-DUPLICATED-CANARY]
+aws_access_key_id = SYNTHETIC-SECOND-PROFILE-CANARY
+
+[profile SYNTHETIC-NEW-CANARY]
+source_profile = default

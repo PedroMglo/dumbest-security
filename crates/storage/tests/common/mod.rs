@@ -1,9 +1,14 @@
 use std::{
     fs,
-    os::unix::fs::DirBuilderExt,
+    net::Ipv4Addr,
+    os::unix::{fs::DirBuilderExt, net::UnixListener},
     path::PathBuf,
     process::{Command, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
 };
+
+static CLUSTER_NUMBER: AtomicUsize = AtomicUsize::new(0);
+const SYNTHETIC_PORT: &str = "55436";
 
 pub struct Cluster {
     pub root: PathBuf,
@@ -18,21 +23,29 @@ impl Cluster {
             .env("HOME", &self.root)
             .env("PGDATA", self.root.join("data"))
             .env("PGHOST", &self.root)
-            .env("PGPORT", "55436")
+            .env("PGPORT", SYNTHETIC_PORT)
             .env("PGDATABASE", "postgres")
             .current_dir(&self.root)
             .stdin(Stdio::null());
         cmd
     }
     pub fn create() -> Self {
+        let mut cluster = Self::init();
+        cluster.start_on(None);
+        cluster
+    }
+
+    pub fn init() -> Self {
         let bin = PathBuf::from(
             std::env::var_os("DS_PG_BIN")
                 .expect("set DS_PG_BIN to a trusted PostgreSQL 17 bin directory"),
         );
         assert!(bin.is_absolute());
-        let root = std::env::current_dir()
-            .unwrap()
-            .join(format!(".ds-synthetic-pg-{}", std::process::id()));
+        let sequence = CLUSTER_NUMBER.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::current_dir().unwrap().join(format!(
+            ".ds-synthetic-pg-{}-{sequence}",
+            std::process::id()
+        ));
         // The socket path is included in pg_ctl server options.
         assert!(root
             .as_os_str()
@@ -41,11 +54,23 @@ impl Cluster {
             .all(|c| c.is_ascii_alphanumeric() || b"/_.-".contains(c)));
         assert!(root.as_os_str().len() < 90);
         fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
-        let mut cluster = Self {
+        let cluster = Self {
             root,
             bin,
             running: false,
         };
+        // Check the server's own local endpoint before allocating its database.
+        // The socket lives inside the private fixture directory and is removed before initdb.
+        let endpoint = cluster.root.join(format!(".s.PGSQL.{SYNTHETIC_PORT}"));
+        let probe = UnixListener::bind(&endpoint).unwrap_or_else(|error| {
+            panic!(
+                "synthetic PostgreSQL cannot bind its private Unix socket before initdb ({:?}, errno {:?})",
+                error.kind(),
+                error.raw_os_error(),
+            )
+        });
+        drop(probe);
+        fs::remove_file(endpoint).expect("remove the synthetic PostgreSQL socket probe");
         assert!(cluster
             .command("initdb")
             .args([
@@ -59,21 +84,29 @@ impl Cluster {
             .unwrap()
             .status
             .success());
+        cluster
+    }
+
+    pub fn start_on(&mut self, address: Option<Ipv4Addr>) {
+        assert!(!self.running);
         // pg_ctl interprets server options through a shell. The socket directory
-        // consists solely of a literal prefix and this process's numeric PID.
+        // is restricted above to common path characters and numeric suffixes.
+        let listen = address.map_or_else(|| "''".to_owned(), |ip| ip.to_string());
         let opts = format!(
-            "-c listen_addresses='' -k {} -p 55436 -c unix_socket_permissions=0700",
-            cluster.root.display()
+            "-c listen_addresses={listen} -k {} -p {SYNTHETIC_PORT} -c unix_socket_permissions=0700",
+            self.root.display()
         );
-        cluster.running = true;
-        assert!(cluster
+        self.running = true;
+        let result = self
             .command("pg_ctl")
             .args(["-l", "server.log", "-o", &opts, "-w", "start"])
             .output()
-            .unwrap()
-            .status
-            .success());
-        cluster
+            .expect("start the disposable PostgreSQL cluster");
+        assert!(
+            result.status.success(),
+            "synthetic PostgreSQL failed after the Unix socket probe ({})",
+            result.status,
+        );
     }
     pub fn sql(&self, statement: &str) -> bool {
         self.command("psql")

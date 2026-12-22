@@ -2,10 +2,13 @@
 //! global location handles or automatic evidence promotion.
 use super::{GraphStoragePort, SqliteGraphCatalog};
 use crate::StorageError::{self, Conflict, Corrupt, InvalidRecord, Unavailable};
+use ds_domain::location_review::ReviewEvidence;
+pub use ds_domain::location_review::State;
 use ds_domain::snapshot::Profile;
 use ds_domain::{coverage::CoverageReader, graph, RunId};
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, Row, Statement, TransactionBehavior};
 use serde::Serialize;
+use std::num::NonZeroU32;
 
 macro_rules! labels {
     ($name:ident,$($variant:ident => $text:literal),+) => {
@@ -23,7 +26,6 @@ macro_rules! labels {
     }
 }
 labels!(Purpose,Unknown=>"unknown",Personal=>"personal",Test=>"test",Backup=>"backup",Service=>"service");
-labels!(State,Pending=>"pending",Investigate=>"investigate",Reviewed=>"reviewed");
 
 pub(super) fn nanos(s: &str) -> Result<i64, StorageError> {
     graph::timestamp(s)
@@ -76,7 +78,7 @@ pub struct Filter {
     pub purpose: Option<Purpose>,
     pub requires_review: Option<bool>,
 }
-#[derive(Serialize)]
+#[derive(PartialEq, Eq, Serialize)]
 pub struct Entry {
     occurrence: String,
     profile: Profile,
@@ -95,6 +97,89 @@ pub struct Page {
     next_after: Option<u32>,
     incomplete_source_coverage: bool,
     same_path_only: bool,
+}
+
+#[derive(PartialEq, Eq, Serialize)]
+pub(super) struct LocationReview {
+    #[serde(flatten)]
+    entry: Entry,
+    anchor: Option<ReviewAnchor>,
+    incomplete_source_coverage: bool,
+}
+
+#[derive(PartialEq, Eq, Serialize)]
+struct ReviewAnchor {
+    run: String,
+    occurrence: String,
+    sequence: i64,
+    effective_ns: i64,
+    recorded_ns: i64,
+}
+
+pub(super) const REVIEW_COLUMNS: &str = "SELECT l.ordinal,e.event_id,coalesce(e.owner,0),
+    coalesce(e.purpose,'unknown'),coalesce(e.state,'pending'),coalesce(e.snapshot_id<>l.snapshot_id,0),
+    coalesce(a.size_bytes<>l.size_bytes OR a.profile<>l.profile,0),l.profile";
+pub(super) const REVIEW_JOIN: &str = "FROM locations l JOIN history h USING(snapshot_id)
+    LEFT JOIN review_events e ON e.sequence=(
+        SELECT x.sequence FROM review_events x
+        WHERE x.scope=h.scope AND x.location_tag=l.location_tag AND x.sequence<=?3 AND x.effective_ns<=?4
+        ORDER BY x.sequence DESC LIMIT 1)
+    LEFT JOIN locations a ON a.snapshot_id=e.snapshot_id AND a.location_tag=e.location_tag";
+
+pub(super) fn read_review_evidence(row: &Row<'_>) -> Result<(ReviewEvidence, u32), StorageError> {
+    let owner: u32 = row.get(2).map_err(|_| Corrupt)?;
+    let event = row
+        .get::<_, Option<u32>>(1)
+        .map_err(|_| Corrupt)?
+        .map(|value| NonZeroU32::new(value).ok_or(Corrupt))
+        .transpose()?;
+    let review = ReviewEvidence {
+        event,
+        state: State::parse(&row.get::<_, String>(4).map_err(|_| Corrupt)?).ok_or(Corrupt)?,
+        owner_known: owner != 0,
+        carried: row.get(5).map_err(|_| Corrupt)?,
+        changed: row.get(6).map_err(|_| Corrupt)?,
+    };
+    Ok((review, owner))
+}
+
+fn read_entry(row: &Row<'_>, complete: bool) -> Result<Entry, StorageError> {
+    let (review, owner) = read_review_evidence(row)?;
+    Ok(Entry {
+        occurrence: format!("occ.{:05}", row.get::<_, u32>(0).map_err(|_| Corrupt)?),
+        profile: Profile::parse(&row.get::<_, String>(7).map_err(|_| Corrupt)?).ok_or(Corrupt)?,
+        event_id: review.event.map(NonZeroU32::get),
+        owner,
+        purpose: Purpose::parse(&row.get::<_, String>(3).map_err(|_| Corrupt)?).ok_or(Corrupt)?,
+        state: review.state,
+        carried_from_another_scan: review.carried,
+        size_or_profile_changed: review.changed,
+        requires_review: review.requires_review(complete),
+    })
+}
+
+impl LocationReview {
+    pub(super) fn read(row: &Row<'_>, complete: bool) -> Result<Self, StorageError> {
+        let entry = read_entry(row, complete)?;
+        let anchor = if entry.event_id.is_some() {
+            let run: String = row.get(8).map_err(|_| Corrupt)?;
+            RunId::parse(&run).ok_or(Corrupt)?;
+            Some(ReviewAnchor {
+                run,
+                occurrence: format!("occ.{:05}", row.get::<_, u32>(9).map_err(|_| Corrupt)?),
+                sequence: row.get(10).map_err(|_| Corrupt)?,
+                effective_ns: row.get(11).map_err(|_| Corrupt)?,
+                recorded_ns: row.get(12).map_err(|_| Corrupt)?,
+            })
+        } else {
+            None
+        };
+        Ok(Self {
+            entry,
+            anchor,
+            incomplete_source_coverage: !complete,
+        })
+    }
 }
 
 impl SqliteGraphCatalog {
@@ -205,12 +290,7 @@ impl SqliteGraphCatalog {
         Ok(out)
     }
 
-    /// Replay assertions in commit order, considering only those effective
-    /// at the requested instant and known by the supplied sequence watermark.
-    pub fn reviews(&mut self, run: &RunId, at: &str, filter: Filter) -> Result<Page, StorageError> {
-        let at = nanos(at)?;
-        let coverage = self.coverage(run)?.ok_or(InvalidRecord)?;
-        self.load_graph(run)?.ok_or(Corrupt)?;
+    pub(super) fn review_watermark(&self, through: Option<i64>) -> Result<i64, StorageError> {
         let last: i64 = self
             .connection
             .query_row(
@@ -219,26 +299,47 @@ impl SqliteGraphCatalog {
                 |r| r.get(0),
             )
             .map_err(|_| Corrupt)?;
-        let through = filter.through.unwrap_or(last);
-        if !(0..=last).contains(&through) || filter.after.is_some_and(|n| n >= 19999) {
+        let through = through.unwrap_or(last);
+        (0..=last)
+            .contains(&through)
+            .then_some(through)
+            .ok_or(InvalidRecord)
+    }
+
+    pub(super) fn prepare_location_review(&self) -> Result<Statement<'_>, StorageError> {
+        self.connection
+            .prepare(&format!(
+            "{REVIEW_COLUMNS},origin.snapshot_id,a.ordinal,e.sequence,e.effective_ns,e.recorded_ns
+             {REVIEW_JOIN}
+             LEFT JOIN history origin ON origin.snapshot_id=a.snapshot_id
+               AND origin.scope=e.scope AND origin.domain_id=h.domain_id
+             WHERE l.snapshot_id=?1 AND h.domain_id=?2 AND l.ordinal=?5"
+        ))
+            .map_err(|_| Corrupt)
+    }
+
+    /// Replay assertions in commit order, considering only those effective
+    /// at the requested instant and known by the supplied sequence watermark.
+    pub fn reviews(&mut self, run: &RunId, at: &str, filter: Filter) -> Result<Page, StorageError> {
+        let at = nanos(at)?;
+        let coverage = self.coverage(run)?.ok_or(InvalidRecord)?;
+        self.load_graph(run)?.ok_or(Corrupt)?;
+        if filter.after.is_some_and(|n| n >= 19999) {
             return Err(InvalidRecord);
         }
-        let mut stmt=self.connection.prepare(
-            "SELECT l.ordinal,e.event_id,coalesce(e.owner,0),coalesce(e.purpose,'unknown'),coalesce(e.state,'pending'),
-                    coalesce(e.snapshot_id<>l.snapshot_id,0),coalesce(a.size_bytes<>l.size_bytes OR a.profile<>l.profile,0),l.profile
-             FROM locations l JOIN history h USING(snapshot_id)
-             LEFT JOIN review_events e ON e.sequence=(
-                SELECT x.sequence FROM review_events x
-                WHERE x.scope=h.scope AND x.location_tag=l.location_tag AND x.sequence<=?3 AND x.effective_ns<=?4
-                ORDER BY x.sequence DESC LIMIT 1)
-             LEFT JOIN locations a ON a.snapshot_id=e.snapshot_id AND a.location_tag=e.location_tag
+        let through = self.review_watermark(filter.through)?;
+        let mut stmt = self
+            .connection
+            .prepare(&format!(
+                "{REVIEW_COLUMNS} {REVIEW_JOIN}
              WHERE l.snapshot_id=?1 AND h.domain_id=?2 AND l.ordinal>?5
                AND (?6 IS NULL OR coalesce(e.owner,0)=?6)
                AND (?7 IS NULL OR coalesce(e.state,'pending')=?7)
                AND (?8 IS NULL OR l.profile=?8)
                AND (?9 IS NULL OR coalesce(e.purpose,'unknown')=?9)
              ORDER BY l.ordinal"
-        ).map_err(|_|Corrupt)?;
+            ))
+            .map_err(|_| Corrupt)?;
         let mut rows = stmt
             .query(params![
                 run.as_str(),
@@ -256,20 +357,10 @@ impl SqliteGraphCatalog {
         let mut next_after = None;
         let mut previous = None;
         while let Some(row) = rows.next().map_err(|_| Corrupt)? {
-            let n: u32 = row.get(0).map_err(|_| Corrupt)?;
-            let owner = row.get(2).map_err(|_| Corrupt)?;
-            let state =
-                State::parse(&row.get::<_, String>(4).map_err(|_| Corrupt)?).ok_or(Corrupt)?;
-            let carried = row.get(5).map_err(|_| Corrupt)?;
-            let changed = row.get(6).map_err(|_| Corrupt)?;
-            let requires_review = state != State::Reviewed
-                || owner == 0
-                || carried
-                || changed
-                || !coverage.complete_within_requested_scope;
+            let entry = read_entry(row, coverage.complete_within_requested_scope)?;
             if filter
                 .requires_review
-                .is_some_and(|expected| expected != requires_review)
+                .is_some_and(|expected| expected != entry.requires_review)
             {
                 continue;
             }
@@ -277,20 +368,8 @@ impl SqliteGraphCatalog {
                 next_after = previous;
                 break;
             }
-            previous = Some(n);
-            items.push(Entry {
-                profile: Profile::parse(&row.get::<_, String>(7).map_err(|_| Corrupt)?)
-                    .ok_or(Corrupt)?,
-                occurrence: format!("occ.{n:05}"),
-                event_id: row.get(1).map_err(|_| Corrupt)?,
-                owner,
-                purpose: Purpose::parse(&row.get::<_, String>(3).map_err(|_| Corrupt)?)
-                    .ok_or(Corrupt)?,
-                state,
-                carried_from_another_scan: carried,
-                size_or_profile_changed: changed,
-                requires_review,
-            });
+            previous = Some(row.get(0).map_err(|_| Corrupt)?);
+            items.push(entry);
         }
         Ok(Page {
             items,

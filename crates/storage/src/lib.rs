@@ -75,7 +75,7 @@ fn load_on(connection: &Connection, run: &RunId) -> Result<Option<ScanReport>, S
         );
     }
     let mut s = connection.prepare(
-        "SELECT path_hex, kind, size_bytes, profile_id FROM occurrences WHERE run_id=?1 ORDER BY path_hex")
+        "SELECT path_hex, kind, size_bytes, profile_id, evidence FROM occurrences WHERE run_id=?1 ORDER BY path_hex")
         .map_err(|_| StorageError::Corrupt)?;
     let rows = s
         .query_map([run.as_str()], |r| {
@@ -84,17 +84,19 @@ fn load_on(connection: &Connection, run: &RunId) -> Result<Option<ScanReport>, S
                 r.get::<_, String>(1)?,
                 r.get::<_, u64>(2)?,
                 r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
             ))
         })
         .map_err(|_| StorageError::Corrupt)?;
     for row in rows {
-        let (path_hex, kind, size_bytes, profile_id) = row.map_err(|_| StorageError::Corrupt)?;
+        let (path_hex, kind, size_bytes, profile_id, evidence) =
+            row.map_err(|_| StorageError::Corrupt)?;
         report.candidates.push(Candidate {
             path_hex,
             kind: CandidateKind::from_label(&kind).ok_or(StorageError::Corrupt)?,
             profile_id,
             size_bytes,
-            evidence: Evidence::FilenameOnly,
+            evidence: Evidence::from_label(&evidence).ok_or(StorageError::Corrupt)?,
         });
     }
     if !report.structurally_valid() {
@@ -130,8 +132,8 @@ impl StoragePort for SqliteCatalog {
             .map_err(|_| StorageError::Unavailable)?;
         }
         for item in &report.candidates {
-            tx.execute("INSERT INTO occurrences(run_id,path_hex,kind,size_bytes,profile_id,evidence) VALUES(?1,?2,?3,?4,?5,'filename_only')",
-                       params![run.as_str(),item.path_hex,item.kind.as_str(),item.size_bytes,item.profile_id])
+            tx.execute("INSERT INTO occurrences(run_id,path_hex,kind,size_bytes,profile_id,evidence) VALUES(?1,?2,?3,?4,?5,?6)",
+                       params![run.as_str(),item.path_hex,item.kind.as_str(),item.size_bytes,item.profile_id,item.evidence.as_str()])
                 .map_err(|_| StorageError::Unavailable)?;
         }
         tx.commit().map_err(|_| StorageError::Unavailable)

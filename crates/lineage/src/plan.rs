@@ -1,4 +1,6 @@
 //! Review only. No command strings, mutation targets or execution interface.
+pub mod reuse;
+
 use super::{add, dependencies, walk, Adjacency, Limits, QueryResult};
 use ds_domain::graph::{Node, ValidatedGraph};
 use serde::Serialize;
