@@ -1,0 +1,13 @@
+# Synthetic input for the offline profile classifier.
+[default]
+aws_access_key_id = SYNTHETIC-ACCOUNT-CANARY
+aws_secret_access_key = SYNTHETIC-SECRET-CANARY
+aws_session_token = ${SYNTHETIC_SESSION_CANARY}
+
+[profile SYNTHETIC-ROLE-CANARY]
+source_profile = default
+role_arn = arn:aws:iam::000000000000:role/SYNTHETIC-ROLE-CANARY
+
+[profile SYNTHETIC-PROVIDER-CANARY]
+credential_process = /synthetic/DO-NOT-RUN-CANARY --account synthetic
+web_identity_token_file = /synthetic/DO-NOT-OPEN-CANARY

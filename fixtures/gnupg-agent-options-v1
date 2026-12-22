@@ -1,0 +1,6 @@
+# Synthetic agent options, kept as inert parser input.
+enable-ssh-support
+default-cache-ttl 60
+max-cache-ttl 90
+pinentry-program "/synthetic/PINENTRY-PATH-CANARY"
+no-allow-external-cache

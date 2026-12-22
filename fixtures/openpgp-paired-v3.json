@@ -1,0 +1,18 @@
+{
+  "schema_version": 3,
+  "compared_at": "2026-03-03T00:00:00Z",
+  "earlier": {
+    "observed_at": "2026-03-01T00:00:00Z",
+    "encoding": "keybox",
+    "entries": [[0, 0, 0, "primary", 4, "rsa", 1700000000], [1, 0, 3, "subkey", 4, "rsa", 1700000100]],
+    "keybox_coverage": {"openpgp_blobs": 1, "skipped_deleted_blobs": 0, "skipped_x509_blobs": 0},
+    "bindings": [[0, 1, 4, 1700000100, false]]
+  },
+  "later": {
+    "observed_at": "2026-03-02T00:00:00Z",
+    "encoding": "armor",
+    "entries": [[0, null, 0, "primary", 6, "ed25519", 1700000000], [1, null, 1, "primary", 4, "rsa", 1700000000], [2, null, 4, "subkey", 4, "rsa", 1700000100]],
+    "bindings": []
+  },
+  "matches": [[0, 1], [1, 2]]
+}

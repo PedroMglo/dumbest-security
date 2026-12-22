@@ -1,0 +1,5 @@
+# Keyring paths are resolved relative to an explicit synthetic GnuPG home.
+no-default-keyring
+keyring openpgp-keybox-v1.kbx
+primary-keyring openpgp-keybox-v1.kbx
+trustdb-name unselected-trustdb.gpg

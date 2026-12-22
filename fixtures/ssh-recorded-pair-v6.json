@@ -1,0 +1,25 @@
+{
+  "schema_version": 6,
+  "observed_at": "2026-03-03T00:00:00Z",
+  "input_kind": "known_hosts",
+  "captures": {
+    "earlier_observed_at": "2026-03-01T00:00:00Z",
+    "later_observed_at": "2026-03-02T00:00:00Z",
+    "keys": ["ed25519", "rsa", "ed25519"],
+    "earlier": [[0, false], [1, false]],
+    "later": [[0, false], [2, false], [0, false]],
+    "recorded": {
+      "sources": [
+        {
+          "capture": {"sequence": 17, "completed_at": "2026-02-28T00:00:00Z", "complete": false, "profile_registry_version": 4, "candidates": 4},
+          "files": [{"ordinal": 1, "lines": [3, 5]}]
+        },
+        {
+          "capture": {"sequence": 18, "completed_at": "2026-03-01T00:00:00Z", "complete": true, "profile_registry_version": 4, "candidates": 3},
+          "files": [{"ordinal": 0, "lines": [2, 4]}, {"ordinal": 1, "lines": [1]}, {"ordinal": 2, "lines": []}]
+        }
+      ],
+      "host_flags": [0, 3, 4, 0, 1]
+    }
+  }
+}

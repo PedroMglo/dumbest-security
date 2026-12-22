@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "observed_at": "2026-03-01T00:00:00Z",
+  "skipped_objects": 1,
+  "secrets": [
+    {"scope": 1, "name": 1, "keys": 2},
+    {"scope": 2, "name": 1, "keys": 2}
+  ],
+  "workloads": [
+    {"scope": 1, "kind": "ingress", "selectors": [
+      {"secret": 1, "key": 0, "location": "ingress_tls", "optional": false},
+      {"secret": 2, "key": 0, "location": "ingress_tls", "optional": false}
+    ]},
+    {"scope": 2, "kind": "ingress", "selectors": [
+      {"secret": 1, "key": 0, "location": "ingress_tls", "optional": false}
+    ]},
+    {"scope": 1, "selectors": []}
+  ]
+}

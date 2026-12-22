@@ -1,0 +1,6 @@
+# Synthetic GnuPG options, kept as inert parser input.
+no-default-keyring
+keyring /synthetic/GPG-KEYRING-CANARY.kbx
+default-key AAAAAAAABBBBBBBBCCCCCCCCDDDDDDDDEEEEEEEE
+trust-model pgp
+personal-digest-preferences SHA512 SHA256

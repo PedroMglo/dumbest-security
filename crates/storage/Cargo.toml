@@ -1,0 +1,42 @@
+[package]
+name = "ds-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ds-domain.workspace = true
+ds-isolation.workspace = true
+rusqlite.workspace = true
+zeroize = "1.8"
+getrandom = "0.4"
+hmac = "0.12"
+sha2 = "0.10"
+serde_json.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+postgres-synthetic = []
+
+[[test]]
+name = "postgres_synthetic"
+required-features = ["postgres-synthetic"]
+
+[dev-dependencies]
+ds-discovery.workspace = true
+
+[[test]]
+name = "interruption"
+harness = false
+
+[[test]]
+name = "migration"
+harness = false
+
+[[test]]
+name = "projection_contract"
+harness = false

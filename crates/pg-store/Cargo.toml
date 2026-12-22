@@ -1,0 +1,55 @@
+[package]
+name = "ds-pg-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ds-isolation.workspace = true
+libc.workspace = true
+ds-domain.workspace = true
+serde_json.workspace = true
+tokio-postgres = { version = "0.7", default-features = false }
+tokio = { version = "1", features = ["rt", "net", "time"] }
+ring = { version = "0.17", optional = true }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["tls12"], optional = true }
+x509-parser = { version = "0.18", default-features = false, optional = true }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"], optional = true }
+
+[lints]
+workspace = true
+
+[features]
+postgres-synthetic = []
+private-tls-synthetic = ["dep:ring", "dep:rustls", "dep:tokio-rustls", "dep:x509-parser"]
+private-tcp-preview = ["private-tls-synthetic", "ds-isolation/postgres-connect-synthetic", "dep:zeroize"]
+private-tcp-synthetic = ["private-tcp-preview"]
+
+[dev-dependencies]
+data-encoding = "2"
+rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }
+tokio = { version = "1", features = ["io-util"] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+
+[[test]]
+name = "broker"
+required-features = ["postgres-synthetic"]
+
+[[test]]
+name = "lineage"
+required-features = ["postgres-synthetic"]
+
+[[test]]
+name = "unix_input"
+harness = false
+
+[[test]]
+name = "private_tls"
+required-features = ["private-tls-synthetic"]
+
+[[test]]
+name = "private_tcp"
+harness = false
+required-features = ["private-tcp-synthetic"]

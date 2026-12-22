@@ -1,0 +1,9 @@
+! Synthetic Gradle properties with lexical evidence only
+org.gradle.parallel=true
+repoPassword=SYNTHETIC-GRADLE-CANARY
+repoApiKey=${FIXTURE_TOKEN}
+systemProp.https.proxyPassword =
+signing.secretKeyRingFile : synthetic-keyring-CANARY
+uploadToken=${FIXTURE_TOKEN:-synthetic-fallback}
+org.gradle.jvmargs = -Xmx1g \
+    -Djavax.net.ssl.trustStorePassword="synthetic JVM CANARY"

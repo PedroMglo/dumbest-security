@@ -1,0 +1,95 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: canary-binding
+  namespace: canary-apps
+stringData:
+  service-key: SYNTHETIC-CANARY-VALUE
+  blank: ""
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: canary-binding
+  namespace: canary-other
+stringData:
+  other-key: SYNTHETIC-CANARY-OTHER
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: canary-registry
+type: kubernetes.io/dockerconfigjson
+data:
+  .dockerconfigjson: e30=
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: canary-app
+  namespace: canary-apps
+spec:
+  selector:
+    matchLabels: {app: canary-app}
+  template:
+    metadata:
+      labels: {app: canary-app}
+    spec:
+      initContainers:
+        - name: prepare
+          image: synthetic.invalid/init:1
+          volumeMounts:
+            - name: key-files
+              mountPath: /canary-init
+      containers:
+        - name: app
+          image: synthetic.invalid/app:1
+          env:
+            - name: CANARY_ENV
+              valueFrom:
+                secretKeyRef: {name: canary-binding, key: service-key}
+            - name: CANARY_ONLY_ELSEWHERE
+              valueFrom:
+                secretKeyRef: {name: canary-binding, key: other-key, optional: true}
+          envFrom:
+            - secretRef: {name: canary-binding}
+            - secretRef: {name: canary-absent, optional: true}
+          volumeMounts:
+            - name: projected-files
+              mountPath: /canary-project
+      volumes:
+        - name: key-files
+          secret:
+            secretName: canary-binding
+            items:
+              - {key: blank, path: canary-filename}
+        - name: projected-files
+          projected:
+            sources:
+              - secret: {name: canary-binding}
+              - configMap: {name: canary-ignored}
+        - name: not-mounted
+          secret: {secretName: canary-unmounted}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: canary-job
+spec:
+  schedule: "0 1 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - {name: job, image: synthetic.invalid/cron:1}
+          imagePullSecrets:
+            - {name: canary-registry}
+          restartPolicy: Never
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: canary-ignored
+data:
+  service-key: SYNTHETIC-CANARY-IGNORED

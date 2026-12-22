@@ -1,0 +1,8 @@
+# Synthetic Apache authentication declaration
+<Directory "/synthetic">
+    AuthType Basic
+    AuthName "Synthetic fixture"
+    AuthBasicProvider file
+    AuthUserFile "htpasswd-verifiers-v1"
+    Require valid-user
+</Directory>

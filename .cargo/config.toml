@@ -1,0 +1,7 @@
+# No dependency fetching from this project, including builds/tests.
+[net]
+offline = true
+
+[env]
+# Persistent catalogs use rollback journals only. Refuse builds that restore WAL.
+LIBSQLITE3_FLAGS = "SQLITE_OMIT_WAL"

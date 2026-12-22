@@ -1,0 +1,37 @@
+{
+  "mode": "partition_metadata_summary",
+  "schema_version": 1,
+  "profile_registry_version": 5,
+  "content_examined": false,
+  "listing": {
+    "visited": 10,
+    "skipped": {"symlink": 1},
+    "stopped_by": null,
+    "complete": false
+  },
+  "partitions": {"planned": 5, "complete": 2, "partial": 1, "refused": 1, "unvisited": 1},
+  "partition_stops": {"entry_limit": 1},
+  "totals": {
+    "visited": 12,
+    "regular_file_visits": 8,
+    "candidate_paths": 7,
+    "unprofiled_candidates": 4,
+    "skipped": {"symlink": 2, "budget_exhausted": 1}
+  },
+  "refinements": {
+    "attempted": 2,
+    "replaced": 1,
+    "listing_visited": 6,
+    "skipped": {"symlink": 1},
+    "unavailable": false,
+    "rejected": {"pending_path_byte_limit": 1},
+    "peak_pending_path_bytes": 440
+  },
+  "symlink_profiles": {
+    "listing": {"profiles": [{"profile": "certificate", "visits": 1}], "unmatched_visits": 0},
+    "refinements": {"profiles": [{"profile": "crypto-material", "visits": 1}], "unmatched_visits": 0},
+    "scans": {"profiles": [{"profile": "dotenv", "visits": 1}], "unmatched_visits": 1}
+  },
+  "stopped_by": "deadline",
+  "complete_within_requested_scope": false
+}

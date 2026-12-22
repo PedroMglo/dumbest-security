@@ -1,0 +1,103 @@
+{
+  "alignment": {
+    "services": [
+      {
+        "earlier": 0,
+        "later": 0
+      }
+    ],
+    "targets": [
+      {
+        "earlier": 1,
+        "later": 2
+      },
+      {
+        "earlier": 2,
+        "later": 1
+      }
+    ]
+  },
+  "earlier": {
+    "format": {
+      "credential_value_kinds": [
+        2,
+        4,
+        4
+      ],
+      "observed_at": "2026-03-01T00:00:00Z",
+      "rule_version": 19,
+      "samples": [
+        [
+          "systemd_service",
+          true
+        ],
+        [
+          "json_object",
+          true
+        ],
+        [
+          "json_object",
+          true
+        ]
+      ],
+      "schema_version": 1
+    },
+    "references": [
+      {
+        "observed_ns": 1772323200000000000,
+        "occurrence": 1,
+        "valid_from_ns": 1772323200000000000,
+        "workload": 1
+      }
+    ],
+    "schema_version": 2,
+    "systemd": [
+      {
+        "deferred": 1,
+        "unmatched_absolute": 0
+      }
+    ]
+  },
+  "later": {
+    "format": {
+      "credential_value_kinds": [
+        2,
+        4,
+        4
+      ],
+      "observed_at": "2026-03-02T00:00:00Z",
+      "rule_version": 19,
+      "samples": [
+        [
+          "systemd_service",
+          true
+        ],
+        [
+          "json_object",
+          true
+        ],
+        [
+          "json_object",
+          true
+        ]
+      ],
+      "schema_version": 1
+    },
+    "references": [
+      {
+        "observed_ns": 1772409600000000000,
+        "occurrence": 1,
+        "valid_from_ns": 1772409600000000000,
+        "workload": 1
+      }
+    ],
+    "schema_version": 2,
+    "systemd": [
+      {
+        "deferred": 1,
+        "unmatched_absolute": 0
+      }
+    ]
+  },
+  "schema_version": 1
+}

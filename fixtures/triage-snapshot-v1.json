@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "effective_ns": 1700000000000000000,
+  "cutoffs": {"scans": 5, "identities": 2, "reviews": 1},
+  "after": null,
+  "next_after": {"scan": 3, "position": 1},
+  "items": [
+    {
+      "kind": "coverage_gap",
+      "scan": 3,
+      "summary": {
+        "mode": "metadata_summary",
+        "schema_version": 1,
+        "profile_registry_version": 2,
+        "visited": 2,
+        "regular_file_visits": 1,
+        "unmatched_regular_file_visits": 0,
+        "unique_candidates": 1,
+        "skipped": {"symlink": 1},
+        "complete_within_requested_scope": false,
+        "content_examined": false
+      }
+    },
+    {
+      "kind": "location",
+      "scan": 3,
+      "ordinal": 0,
+      "profile": "dotenv",
+      "coverage_complete": false,
+      "membership": {"state": "withdrawn", "event": 2},
+      "review": {"event": 1, "state": "reviewed", "owner_known": true, "carried": true, "changed": true}
+    }
+  ]
+}

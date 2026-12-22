@@ -1,0 +1,3 @@
+# A selected source profile with settings and no credential fields.
+[profile SYNTHETIC-DUPLICATED-CANARY]
+region = synthetic-region

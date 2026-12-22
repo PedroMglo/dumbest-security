@@ -1,0 +1,11 @@
+# Synthetic manifest for reviewing registry references.
+[package]
+name = "fixture-consumer"
+version = "1.0.0"
+
+[dependencies]
+fixture-dependency = { version = "1", registry = "fixture_cargo_alias" }
+second-dependency = { version = "1", registry = "other-fixture" }
+
+[dev-dependencies]
+third-dependency = { version = "1", registry = "unselected-fixture" }

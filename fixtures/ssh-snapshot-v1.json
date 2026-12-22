@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "observed_at": "2026-03-01T00:00:00Z",
+  "input_kind": "authorized_keys",
+  "entries": [
+    {"key": 0, "algorithm": "ed25519", "options_present": false},
+    {"key": 1, "algorithm": "fido_ecdsa_p256", "options_present": false},
+    {"key": 0, "algorithm": "ed25519", "options_present": true}
+  ]
+}

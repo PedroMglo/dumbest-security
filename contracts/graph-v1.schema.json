@@ -10,6 +10,7 @@
     },
     "nodes": {
       "type": "array",
+      "maxItems": 20000,
       "items": {
         "oneOf": [
           {
@@ -56,14 +57,17 @@
               },
               "ordinal": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1,
+                "maximum": 18446744073709551615
               },
               "valid_from": {
                 "type": "string",
+                "maxLength": 64,
                 "format": "date-time"
               },
               "valid_to": {
                 "type": "string",
+                "maxLength": 64,
                 "format": "date-time"
               }
             },
@@ -231,6 +235,7 @@
     },
     "scan_runs": {
       "type": "array",
+      "maxItems": 50000,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -245,10 +250,12 @@
           },
           "started_at": {
             "type": "string",
+            "maxLength": 64,
             "format": "date-time"
           },
           "completed_at": {
             "type": "string",
+            "maxLength": 64,
             "format": "date-time"
           },
           "coverage": {
@@ -264,11 +271,17 @@
           "source_id",
           "started_at",
           "coverage"
-        ]
+        ],
+        "if": {
+          "properties": { "coverage": { "const": "complete" } },
+          "required": ["coverage"]
+        },
+        "then": { "required": ["completed_at"] }
       }
     },
     "observations": {
       "type": "array",
+      "maxItems": 50000,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -283,6 +296,7 @@
           },
           "observed_at": {
             "type": "string",
+            "maxLength": 64,
             "format": "date-time"
           },
           "method": {
@@ -317,6 +331,7 @@
     },
     "relationships": {
       "type": "array",
+      "maxItems": 50000,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -349,6 +364,7 @@
               "MANAGED_BY",
               "DEPENDS_ON",
               "REUSES_VALUE_OF",
+              "SAME_ENTRY_AS",
               "ACCESSED_BY",
               "VERSION_OF",
               "OCCURRENCE_OF"
@@ -365,6 +381,7 @@
           "observation_ids": {
             "type": "array",
             "minItems": 1,
+            "maxItems": 64,
             "uniqueItems": true,
             "items": {
               "type": "string",
@@ -373,14 +390,17 @@
           },
           "observed_at": {
             "type": "string",
+            "maxLength": 64,
             "format": "date-time"
           },
           "valid_from": {
             "type": "string",
+            "maxLength": 64,
             "format": "date-time"
           },
           "valid_to": {
             "type": "string",
+            "maxLength": 64,
             "format": "date-time"
           }
         },

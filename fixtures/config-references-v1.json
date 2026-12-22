@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "targets": ["password", "token", "certificate", "private_key"],
+  "bindings": [
+    {"scope": 1, "target": 1, "name": "SYNTHETIC_APP_PASSWORD"},
+    {"scope": 1, "target": 1, "name": "SYNTHETIC_APP_PASSWORD"},
+    {"scope": 2, "target": 2, "name": "SYNTHETIC_APP_PASSWORD"},
+    {"scope": 1, "target": 3, "name": "SYNTHETIC_AMBIGUOUS"},
+    {"scope": 1, "target": 4, "name": "SYNTHETIC_AMBIGUOUS"}
+  ],
+  "workloads": [
+    {
+      "scope": 1,
+      "values": [
+        "${SYNTHETIC_APP_PASSWORD}",
+        "${SYNTHETIC_AMBIGUOUS}",
+        "${SYNTHETIC_MISSING}",
+        "prefix-${SYNTHETIC_APP_PASSWORD}",
+        "${SYNTHETIC_APP_PASSWORD:-default}",
+        "SYNTHETIC_LITERAL_CANARY",
+        "${synthetic_app_password}"
+      ]
+    },
+    {"scope": 2, "values": ["${SYNTHETIC_APP_PASSWORD}"]},
+    {"scope": 3, "values": ["${SYNTHETIC_APP_PASSWORD}"]}
+  ]
+}

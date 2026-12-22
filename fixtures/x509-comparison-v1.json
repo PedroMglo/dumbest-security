@@ -1,0 +1,188 @@
+{
+  "schema_version": 1,
+  "earlier": {
+    "schema_version": 1,
+    "observed_at": 1772323200,
+    "certificates": [
+      {
+        "extended_usage": {
+          "any": false,
+          "server_auth": true,
+          "client_auth": false,
+          "code_signing": false,
+          "email_protection": false,
+          "time_stamping": false,
+          "ocsp_signing": false,
+          "other_count": 0
+        },
+        "key_algorithm": "ec",
+        "not_before": 1704067200,
+        "not_after": 1893456000,
+        "window": "within",
+        "ca": false,
+        "key_usage_bits": 1,
+        "alternative_names": 1,
+        "self_signature_verified": false,
+        "unsupported_critical_extension": false,
+        "matching_signers": [
+          1
+        ],
+        "identical_spki": []
+      },
+      {
+        "extended_usage": null,
+        "key_algorithm": "ec",
+        "not_before": 1704067200,
+        "not_after": 1893456000,
+        "window": "within",
+        "ca": true,
+        "key_usage_bits": 96,
+        "alternative_names": 0,
+        "self_signature_verified": true,
+        "unsupported_critical_extension": false,
+        "matching_signers": [],
+        "identical_spki": []
+      },
+      {
+        "extended_usage": {
+          "any": false,
+          "server_auth": true,
+          "client_auth": false,
+          "code_signing": false,
+          "email_protection": false,
+          "time_stamping": false,
+          "ocsp_signing": false,
+          "other_count": 0
+        },
+        "key_algorithm": "rsa",
+        "not_before": 1704067200,
+        "not_after": 1893456000,
+        "window": "within",
+        "ca": false,
+        "key_usage_bits": 1,
+        "alternative_names": 1,
+        "self_signature_verified": false,
+        "unsupported_critical_extension": false,
+        "matching_signers": [
+          1
+        ],
+        "identical_spki": []
+      }
+    ]
+  },
+  "later": {
+    "schema_version": 1,
+    "observed_at": 1772409600,
+    "certificates": [
+      {
+        "extended_usage": null,
+        "key_algorithm": "ec",
+        "not_before": 1704067200,
+        "not_after": 1893456000,
+        "window": "within",
+        "ca": true,
+        "key_usage_bits": 96,
+        "alternative_names": 0,
+        "self_signature_verified": true,
+        "unsupported_critical_extension": false,
+        "matching_signers": [],
+        "identical_spki": []
+      },
+      {
+        "extended_usage": {
+          "any": false,
+          "server_auth": true,
+          "client_auth": false,
+          "code_signing": false,
+          "email_protection": false,
+          "time_stamping": false,
+          "ocsp_signing": false,
+          "other_count": 0
+        },
+        "key_algorithm": "ec",
+        "not_before": 1772409600,
+        "not_after": 1893456000,
+        "window": "within",
+        "ca": false,
+        "key_usage_bits": 1,
+        "alternative_names": 1,
+        "self_signature_verified": false,
+        "unsupported_critical_extension": false,
+        "matching_signers": [
+          0
+        ],
+        "identical_spki": [
+          2
+        ]
+      },
+      {
+        "extended_usage": {
+          "any": false,
+          "server_auth": true,
+          "client_auth": false,
+          "code_signing": false,
+          "email_protection": false,
+          "time_stamping": false,
+          "ocsp_signing": false,
+          "other_count": 0
+        },
+        "key_algorithm": "ec",
+        "not_before": 1704067200,
+        "not_after": 1893456000,
+        "window": "within",
+        "ca": false,
+        "key_usage_bits": 1,
+        "alternative_names": 1,
+        "self_signature_verified": false,
+        "unsupported_critical_extension": false,
+        "matching_signers": [
+          0
+        ],
+        "identical_spki": [
+          1
+        ]
+      },
+      {
+        "extended_usage": {
+          "any": false,
+          "server_auth": true,
+          "client_auth": false,
+          "code_signing": false,
+          "email_protection": false,
+          "time_stamping": false,
+          "ocsp_signing": false,
+          "other_count": 0
+        },
+        "key_algorithm": "ed25519",
+        "not_before": 1704067200,
+        "not_after": 1893456000,
+        "window": "within",
+        "ca": false,
+        "key_usage_bits": 1,
+        "alternative_names": 1,
+        "self_signature_verified": false,
+        "unsupported_critical_extension": false,
+        "matching_signers": [
+          0
+        ],
+        "identical_spki": []
+      }
+    ]
+  },
+  "matching_keys": [
+    [
+      0,
+      1
+    ],
+    [
+      1,
+      0
+    ]
+  ],
+  "identical_certificates": [
+    [
+      1,
+      0
+    ]
+  ]
+}

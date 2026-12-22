@@ -1,0 +1,108 @@
+{
+  "schema_version": 2,
+  "origin": {
+    "sequence": 1, "completed_at": "2026-03-01T00:00:00Z", "complete": true,
+    "profile_registry_version": 2, "candidates": 1
+  },
+  "occurrence": {"ordinal": 0, "profile": "dotenv"},
+  "through": 5,
+  "after": 1,
+  "items": [
+    {
+      "capture": {
+        "sequence": 2, "completed_at": "2026-03-02T00:00:00Z", "complete": true,
+        "profile_registry_version": 2, "candidates": 1
+      },
+      "location": {"position": {"ordinal": 0, "profile": "dotenv"}, "metadata_changed": false, "object": "same_tag"},
+      "object": {
+        "status": "matched", "position": {"ordinal": 0, "profile": "dotenv"},
+        "same_path": true, "metadata_changed": false, "modified_time_changed": false
+      },
+      "membership": {
+        "original_location": {
+          "schema_version": 1, "run": 2, "ordinal": 0, "effective_ns": 1772755200000000000,
+          "through": 9, "incomplete_source_coverage": false, "declaration": null
+        },
+        "moved_object": null
+      }
+    },
+    {
+      "capture": {
+        "sequence": 3, "completed_at": "2026-03-03T00:00:00Z", "complete": true,
+        "profile_registry_version": 2, "candidates": 2
+      },
+      "location": {"position": {"ordinal": 0, "profile": "dotenv"}, "metadata_changed": false, "object": "different_tag"},
+      "object": {
+        "status": "matched", "position": {"ordinal": 1, "profile": "dotenv"},
+        "same_path": false, "metadata_changed": false, "modified_time_changed": true
+      },
+      "membership": {
+        "original_location": {
+          "schema_version": 1, "run": 3, "ordinal": 0, "effective_ns": 1772755200000000000,
+          "through": 9, "incomplete_source_coverage": false,
+          "declaration": {
+            "sequence": 4, "recorded_ns": 1772496000000000000,
+            "declaration": {
+              "schema_version": 1, "event": 13, "prior": null, "run": 3, "ordinal": 0,
+              "asset": 91, "version": 1, "effective_ns": 1772496000000000000
+            }
+          }
+        },
+        "moved_object": {
+          "schema_version": 1, "run": 3, "ordinal": 1, "effective_ns": 1772755200000000000,
+          "through": 9, "incomplete_source_coverage": false,
+          "declaration": {
+            "sequence": 7, "recorded_ns": 1772496000000000000,
+            "declaration": {
+              "schema_version": 1, "event": 16, "prior": null, "run": 3, "ordinal": 1,
+              "asset": 7, "version": 2, "effective_ns": 1772496000000000000
+            }
+          }
+        }
+      }
+    },
+    {
+      "capture": {
+        "sequence": 4, "completed_at": "2026-03-04T00:00:00Z", "complete": false,
+        "profile_registry_version": 2, "candidates": 0
+      },
+      "location": null,
+      "object": {"status": "no_tag_match"},
+      "membership": {"original_location": null, "moved_object": null}
+    },
+    {
+      "capture": {
+        "sequence": 5, "completed_at": "2026-03-05T00:00:00Z", "complete": true,
+        "profile_registry_version": 2, "candidates": 1
+      },
+      "location": {"position": {"ordinal": 0, "profile": "dotenv"}, "metadata_changed": false, "object": "unknown"},
+      "object": {"status": "unavailable", "reason": "target_untracked"},
+      "membership": {
+        "original_location": {
+          "schema_version": 1, "run": 5, "ordinal": 0, "effective_ns": 1772755200000000000,
+          "through": 9, "incomplete_source_coverage": false,
+          "declaration": {
+            "sequence": 9, "recorded_ns": 1772668800000000000,
+            "declaration": {
+              "schema_version": 1, "event": 19, "prior": 18, "run": 5, "ordinal": 0,
+              "asset": 0, "version": 0, "effective_ns": 1772668800000000000
+            }
+          }
+        },
+        "moved_object": null
+      }
+    }
+  ],
+  "next_after": null,
+  "origin_decision": {
+    "schema_version": 1, "run": 1, "ordinal": 0, "effective_ns": 1772755200000000000,
+    "through": 9, "incomplete_source_coverage": false,
+    "declaration": {
+      "sequence": 1, "recorded_ns": 1772323200000000000,
+      "declaration": {
+        "schema_version": 1, "event": 11, "prior": null, "run": 1, "ordinal": 0,
+        "asset": 7, "version": 1, "effective_ns": 1772323200000000000
+      }
+    }
+  }
+}

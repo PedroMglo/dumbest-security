@@ -1,0 +1,8 @@
+# Synthetic package indexes
+[global]
+index-url = https://CANARY-account:CANARY%40value@packages.example.invalid/simple/
+
+[install]
+extra-index-url =
+    https://mirror.example.invalid/simple/
+    https://[2001:db8::1]:8443/simple/

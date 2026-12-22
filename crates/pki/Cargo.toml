@@ -1,0 +1,33 @@
+[package]
+name = "ds-pki"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ds-domain.workspace = true
+chrono.workspace = true
+ds-isolation.workspace = true
+pkcs8 = { version = "0.11", default-features = false }
+x509-parser = { version = "0.18", default-features = false, features = ["verify"] }
+ring = { version = "0.17.14", default-features = false }
+rustls-pki-types = { version = "1.16.0", default-features = false }
+webpki = { package = "rustls-webpki", version = "0.103.17", default-features = false, features = ["alloc", "ring"] }
+serde.workspace = true
+serde_json.workspace = true
+data-encoding = "2"
+ssh-key = { version = "0.7.0", default-features = false, features = ["alloc", "ecdsa"] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+ds-lineage.workspace = true
+ds-governance.workspace = true
+rcgen = { version = "0.14", default-features = false, features = ["ring","crypto"] }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "certificates"
+harness = false

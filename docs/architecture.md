@@ -1,6 +1,6 @@
 # Architecture and initial ADRs (2026-12-13)
 
-Status: Rust-native and pluggable storage direction accepted in [ADR-007](rust-storage-architecture.md). Existing Python preview is legacy migration evidence. No comparative benchmarks have been run. [ADR-006: offline-only](offline-policy.md) is mandatory and overrides prior network-capable designs.
+Status: Rust-native and pluggable storage direction accepted in [ADR-007](rust-storage-architecture.md). The retired Python prototype remains in Git history. [Validation](validation.md) records the synthetic benchmark comparisons and their scope. [ADR-006: offline-only](offline-policy.md) is mandatory and overrides prior network-capable designs.
 
 ## Product boundary
 
@@ -28,7 +28,7 @@ A process boundary alone does not establish license compatibility or security is
 
 ## ADR-001: language
 
-Rust is the sole first-party implementation language by owner decision. Cargo workspace, native CLI, scanners, core, storage, tests and desktop. Preserve legacy Python safety behavior via synthetic parity tests, then retire Python. Benchmarks optimize Rust implementation, not language selection. See ADR-007.
+Rust is the sole first-party implementation language by owner decision. Cargo workspace, native CLI, scanners, core, storage, tests and desktop. The Rust regression suite covers the original safety behavior. Benchmarks optimize Rust implementation, not language selection. See ADR-007.
 
 ## ADR-002: extension and security boundary
 

@@ -1,0 +1,22 @@
+{
+  "schema_version": 5,
+  "compared_at": "2026-03-03T00:00:00Z",
+  "earlier": {
+    "capture": {"sequence":17,"completed_at":"2026-02-28T00:00:00Z","complete":false,"profile_registry_version":4,"candidates":4},
+    "observed_at": "2026-03-01T00:00:00Z",
+    "files": [
+      {"ordinal":0,"encoding":"keybox","entries":[[0,0,0,"primary",4,"rsa",1700000000],[1,0,3,"subkey",4,"rsa",1700000100]],"keybox_coverage":[1,0,0],"bindings":[[0,1,4,1700000100,false]],"groups":[0,1]},
+      {"ordinal":2,"encoding":"armor","entries":[[0,null,0,"primary",6,"ed25519",1700000000],[1,null,1,"primary",4,"rsa",1700000000],[2,null,4,"subkey",4,"rsa",1700000100]],"bindings":[],"groups":[2,0,1]},
+      {"ordinal":3,"encoding":"keybox","entries":[],"keybox_coverage":[0,0,0],"bindings":[],"groups":[]}
+    ]
+  },
+  "later": {
+    "capture": {"sequence":18,"completed_at":"2026-03-01T18:00:00Z","complete":true,"profile_registry_version":4,"candidates":3},
+    "observed_at": "2026-03-02T00:00:00Z",
+    "files": [
+      {"ordinal":0,"encoding":"binary","entries":[[0,null,0,"primary",4,"rsa",1700000000],[1,null,1,"primary",6,"ed25519",1700001111]],"bindings":[],"groups":[0,1]},
+      {"ordinal":1,"encoding":"keybox","entries":[],"keybox_coverage":[0,0,0],"bindings":[],"groups":[]}
+    ]
+  },
+  "matches": [[0,0]]
+}
