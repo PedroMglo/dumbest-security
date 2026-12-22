@@ -1529,6 +1529,27 @@ For the local viewer, pipe the same export into `dumbest-security-desktop --iden
 
 ### Open an identity page in the desktop explorer
 
+For an owner-authorized local catalog, export native identity evidence without
+workload references:
+
+```sh
+set -o pipefail
+dumbest-security identity-snapshot DB KEYS DOMAIN ASSET EFFECTIVE_AT --with-format-evidence --with-verified-formats |
+  dumbest-security-desktop --identity-snapshot
+```
+
+Local pages use schema 5 with the required `local_catalog` source marker. The
+viewer labels them **Local catalog identity snapshot**, and derived CLI queries
+retain `synthetic: false`. The reconstructed graph uses a fixed local projection
+namespace; the private catalog domain is absent. Format declarations with a
+sample require a recorded-file verification marker. The reader checks the
+producer's typed claims and internal consistency; it does not independently
+authenticate the source catalog. Withdrawals retain their explicit
+state. The existing 768 KiB limit, numeric anchors, journal cutoffs and strict
+decoder apply. These pages are local sensitive outputs, not Git artifacts.
+Workload references, location reviews and portable identity comparisons remain
+unavailable for local pages until their contracts preserve local provenance.
+
 Export one effective page from a `domain.synthetic` catalog directly to the local viewer.
 
 ```sh

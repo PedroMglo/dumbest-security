@@ -249,7 +249,9 @@ impl IdentityViewReader<'_> {
     }
 
     pub fn snapshot(&self, at: &str, after: i64) -> Result<IdentitySnapshot, StorageError> {
-        if self.catalog.domain != DOMAIN || self.reviews_through.is_some() {
+        if self.reviews_through.is_some()
+            || (self.catalog.domain != DOMAIN && self.references_through.is_some())
+        {
             return Err(InvalidRecord);
         }
         self.catalog
@@ -328,6 +330,9 @@ impl SqliteGraphCatalog {
         }
         if let Some(formats) = context.verified_formats {
             snapshot = snapshot.with_verified_formats(formats).ok_or(Corrupt)?;
+        }
+        if self.domain != DOMAIN {
+            snapshot = snapshot.with_local_catalog().ok_or(Corrupt)?;
         }
         Ok(snapshot)
     }

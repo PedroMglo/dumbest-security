@@ -1,7 +1,12 @@
 //! Synthetic specimens exercise identity links in a nonfixture catalog.
 use super::{cli, Fixture};
 use serde_json::{json, Value};
-use std::{fs, os::unix::fs::DirBuilderExt, process::Output};
+use std::{
+    fs,
+    io::Write,
+    os::unix::fs::DirBuilderExt,
+    process::{Command, Output, Stdio},
+};
 
 #[track_caller]
 fn accepted(output: Output) -> Value {
@@ -15,6 +20,19 @@ fn refused(output: Output) {
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&output.stderr).contains("CANARY"));
+}
+
+fn replay(args: &[&str], bytes: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dumbest-security"))
+        .env_clear()
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(bytes).unwrap();
+    child.wait_with_output().unwrap()
 }
 
 #[test]
@@ -32,7 +50,7 @@ fn local_identity_evidence_preserves_origins_corrections_and_atomic_batches() {
     }
     let [db, keys, root, first, second] =
         [&db_path, &keys_path, &root_path, &paths[0], &paths[1]].map(|p| p.to_str().unwrap());
-    let domain = "domain.local";
+    let domain = "domain.owner-canary";
     let observed = "2099-06-02T00:00:00Z";
     let effective = "2099-06-03T00:00:00Z";
     let later = "2099-06-04T00:00:00Z";
@@ -270,13 +288,69 @@ fn local_identity_evidence_preserves_origins_corrections_and_atomic_batches() {
         first,
     ]));
     assert_eq!(view(db, "7", corrected, &[]), current);
+    // Export only authenticated catalog evidence and preserve local provenance
+    // through the isolated reader, even after the source has changed.
+    use ds_domain::identity_lineage::snapshot::IdentitySnapshot;
+    for flags in [
+        vec![],
+        vec!["--with-format-evidence"],
+        vec!["--with-verified-formats"],
+        vec!["--with-format-evidence", "--with-verified-formats"],
+        vec!["--formats-through", "1", "--verified-formats-through", "1"],
+    ] {
+        let mut args = vec!["identity-snapshot", db, keys, domain, "7", corrected];
+        args.extend_from_slice(&flags);
+        let output = cli(&args);
+        let wire = accepted(output.clone());
+        assert!(!String::from_utf8_lossy(&output.stdout).contains(domain));
+        assert_eq!(wire["schema_version"], 5);
+        assert_eq!(wire["source"], "local_catalog");
+        let decoded = IdentitySnapshot::decode_page(&output.stdout).unwrap();
+        assert_eq!(
+            decoded.graph.mode(),
+            ds_domain::graph::ValidationMode::Catalog
+        );
+        assert_eq!(decoded.graph.domain(), "domain.local");
+        let response = accepted(replay(
+            &["from-identity-snapshot", "overview"],
+            &output.stdout,
+        ));
+        assert_eq!(response["synthetic"], false);
+        assert_eq!(response["identity_snapshot"]["asset"], 7);
+        if flags.contains(&"--with-format-evidence") {
+            let response = accepted(replay(
+                &["from-identity-snapshot", "find-evidence", "json-object"],
+                &output.stdout,
+            ));
+            assert_eq!(response["synthetic"], false);
+        }
+        args[1] = copied;
+        assert_eq!(cli(&args).stdout, output.stdout);
+    }
+    for flags in [
+        vec!["--with-references"],
+        vec!["--references-through", "0"],
+        vec!["--with-reviews"],
+    ] {
+        let mut args = vec!["identity-snapshot", db, keys, domain, "7", corrected];
+        args.extend_from_slice(&flags);
+        refused(cli(&args));
+    }
     refused(cli(&[
         "identity-snapshot",
         db,
         keys,
-        domain,
+        "domain.other",
         "7",
         corrected,
-        "--with-format-evidence",
     ]));
+    let empty = cli(&["identity-snapshot", db, keys, domain, "999", corrected]);
+    accepted(empty.clone());
+    assert_eq!(
+        accepted(replay(
+            &["from-identity-snapshot", "overview"],
+            &empty.stdout
+        ))["synthetic"],
+        false
+    );
 }

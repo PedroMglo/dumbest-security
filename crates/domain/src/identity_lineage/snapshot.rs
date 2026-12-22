@@ -1,6 +1,8 @@
-//! A bounded synthetic identity page for a local, sealed snapshot reader.
+//! A bounded identity page with explicit provenance for a sealed local reader.
 pub mod comparison;
 mod formats;
+#[cfg(test)]
+mod source_tests;
 mod verified_formats;
 pub use formats::{
     FormatChange, FormatChangeKind, FormatChanges, FormatDeclaration, FormatDeclarations,
@@ -20,6 +22,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_BYTES: usize = 768 * 1024;
+/// Projection namespace only; never the private catalog's domain identifier.
+pub const LOCAL_DOMAIN: &str = "domain.local";
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Source {
+    LocalCatalog,
+}
+
+fn read_source<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Source>, D::Error> {
+    Source::deserialize(d).map(Some)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,6 +67,12 @@ struct CaptureRecord {
 #[serde(deny_unknown_fields)]
 pub struct IdentitySnapshot {
     schema_version: u8,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_source"
+    )]
+    source: Option<Source>,
     #[serde(deserialize_with = "wire::record")]
     context: Context,
     #[serde(deserialize_with = "wire::records")]
@@ -133,6 +153,7 @@ impl IdentitySnapshot {
         references.sort_unstable_by_key(|capture| capture.sequence);
         let snapshot = Self {
             schema_version: 1,
+            source: None,
             context,
             captures,
             references,
@@ -147,6 +168,17 @@ impl IdentitySnapshot {
     pub fn decode(bytes: &[u8]) -> Option<(Context, ValidatedGraph)> {
         let page = Self::decode_page(bytes)?;
         Some((page.context, page.graph))
+    }
+
+    pub fn is_synthetic(&self) -> bool {
+        self.source.is_none()
+    }
+
+    pub fn with_local_catalog(mut self) -> Option<Self> {
+        self.source = Some(Source::LocalCatalog);
+        self.schema_version = self.expected_version();
+        self.validate()?;
+        (serde_json::to_vec(&self).ok()?.len() < MAX_BYTES).then_some(self)
     }
 
     pub fn with_formats(mut self, formats: FormatDeclarations) -> Option<Self> {
@@ -217,6 +249,9 @@ impl IdentitySnapshot {
     }
 
     fn expected_version(&self) -> u8 {
+        if !self.is_synthetic() {
+            return 5;
+        }
         if self.verified_formats.is_some() {
             return 4;
         }
@@ -235,6 +270,15 @@ impl IdentitySnapshot {
             super::MAX_MEMBERS
         };
         if self.schema_version != self.expected_version()
+            || (!self.is_synthetic()
+                && (page.references_through.is_some()
+                    || !self.references.is_empty()
+                    || self.formats.as_ref().is_some_and(|formats| {
+                        formats.declarations.iter().any(|declaration| {
+                            declaration.sample.is_some()
+                                && declaration.source_verification.is_none()
+                        })
+                    })))
             || page.asset == 0
             || page.effective_ns < 0
             || !(0..=page.through).contains(&page.after)
@@ -343,8 +387,13 @@ impl IdentitySnapshot {
             )
             .ok()
         } else {
-            let graph = membership_graph(DOMAIN, page.asset, &captures, super::MAX_MEMBERS).ok()?;
-            graph::validate(graph, DOMAIN, ValidationMode::Synthetic).ok()
+            let (domain, mode) = if self.is_synthetic() {
+                (DOMAIN, ValidationMode::Synthetic)
+            } else {
+                (LOCAL_DOMAIN, ValidationMode::Catalog)
+            };
+            let graph = membership_graph(domain, page.asset, &captures, super::MAX_MEMBERS).ok()?;
+            graph::validate(graph, domain, mode).ok()
         }
     }
 }

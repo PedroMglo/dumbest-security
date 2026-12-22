@@ -954,7 +954,8 @@ fn main() -> std::process::ExitCode {
     Add --compare-locations RUN before QUERY to check locations in a later saved scan.
     Add --with-references or --references-through N before QUERY for saved workload references.
     Add --with-reviews or --reviews-through N before QUERY for scoped location reviews.
-  identity-snapshot ABS_DIR KEY_DIR domain.synthetic ASSET RFC3339 [--through N] [--after N] [--with-references] [--references-through N] [--with-format-evidence | --formats-through N]
+  identity-snapshot ABS_DIR KEY_DIR DOMAIN ASSET RFC3339 [--through N] [--after N] [--with-references] [--references-through N] [--with-format-evidence | --formats-through N]
+    Local snapshots preserve local provenance; workload references remain fixture-only.
   from-identity-snapshot QUERY [QUERY_ARGS...]
     Use find-evidence LABEL on identity views and snapshots with format evidence included.
     Use impact-evidence LABEL [AFTER_WORKLOAD] with both format evidence and references included.

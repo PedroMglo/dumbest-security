@@ -1500,7 +1500,11 @@ impl<'a> Explorer<'a> {
                 ui.heading("Asset lineage");
                 ui.separator();
                 ui.label(if self.identity_snapshot.is_some() {
-                    "Synthetic identity snapshot"
+                    if coverage.synthetic {
+                        "Synthetic identity snapshot"
+                    } else {
+                        "Local catalog identity snapshot"
+                    }
                 } else if self.capture_lineage.is_some() {
                     "Capture lineage"
                 } else if self.capture_lineage_comparison.is_some() {

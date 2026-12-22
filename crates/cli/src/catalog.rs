@@ -730,7 +730,7 @@ fn export_identity_snapshot(
     while let Some(word) = args.next() {
         options.flag(word.to_str()?, args)?;
     }
-    if domain != DOMAIN || options.includes_reviews() {
+    if options.includes_reviews() {
         return None;
     }
     guard.require_snapshot_output().ok()?;
@@ -3174,12 +3174,9 @@ pub fn query(
         snapshot_context = Some(page.context);
         snapshot_formats = page.formats;
         snapshot_verified_formats = page.verified_formats;
-        (
-            query,
-            page.graph,
-            DOMAIN.to_owned(),
-            ValidationMode::Synthetic,
-        )
+        let domain = page.graph.domain().to_owned();
+        let mode = page.graph.mode();
+        (query, page.graph, domain, mode)
     } else if cmd == "from-snapshot" {
         (
             args.next()?.into_string().ok()?,

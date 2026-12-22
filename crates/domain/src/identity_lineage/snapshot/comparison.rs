@@ -339,6 +339,10 @@ impl<'a> Evidence<'a> {
         let mut verified = BTreeMap::new();
         for page in pages {
             page.validate()?;
+            // This comparison contract still represents synthetic endpoints.
+            if !page.is_synthetic() {
+                return None;
+            }
             let current = page.context();
             link_count += page.impact_links();
             if !same_cutoffs(context, current)

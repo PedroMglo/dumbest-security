@@ -1,4 +1,38 @@
 #![forbid(unsafe_code)]
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn check_local_identity_snapshot(guard: &ds_isolation::OfflineGuard) {
+    use ds_domain::identity_lineage::snapshot::{Context, IdentitySnapshot};
+    let local = IdentitySnapshot::new(
+        Context {
+            asset: 7,
+            effective_ns: 1,
+            through: 0,
+            after: 0,
+            next_after: None,
+            references_through: None,
+        },
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap()
+    .with_local_catalog()
+    .unwrap();
+    let graph = local.graph().unwrap();
+    let session = ds_sdk::Session::bind(guard, &graph, graph.domain(), graph.mode()).unwrap();
+    let mut explorer = ds_desktop::Explorer::new(session).with_identity_snapshot(local.context());
+    let ctx = egui::Context::default();
+    let _ = ctx.run(backdrop(960.), |ctx| explorer.show(ctx));
+    let output = ctx.run(backdrop(960.), |ctx| explorer.show(ctx));
+    assert!(output
+        .shapes
+        .iter()
+        .any(|clip| has_text(&clip.shape, "Local catalog identity snapshot")));
+    assert!(!output
+        .shapes
+        .iter()
+        .any(|clip| has_text(&clip.shape, "Synthetic identity snapshot")));
+}
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn main() {
     use ds_domain::{
@@ -284,6 +318,7 @@ fn main() {
     ))
     .unwrap();
     check_occurrence_window();
+    check_local_identity_snapshot(&guard);
     check_occurrence_comparison_window();
     check_asset_history_window();
     check_capture_comparison_window();

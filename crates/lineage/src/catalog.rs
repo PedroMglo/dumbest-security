@@ -128,7 +128,12 @@ pub fn search_declared_format_evidence(
     declarations: &VisibleFormatEvidence,
     evidence: FormatEvidence,
 ) -> Result<Page, CatalogError> {
-    if graph.domain() != DOMAIN {
+    if graph.domain() != DOMAIN
+        && (graph.mode() != ds_domain::graph::ValidationMode::Catalog
+            || declarations.members.values().any(|declaration| {
+                declaration.sample.is_some() && declaration.source_verification.is_none()
+            }))
+    {
         return Err(CatalogError::InvalidFilter);
     }
     search_nodes(graph, filter, |node| {

@@ -302,6 +302,7 @@ pub fn run() -> Option<()> {
     let mut openpgp_comparison = None;
     let mut openpgp_sources = Vec::new();
     let mut identity_context = None;
+    let mut identity_local = false;
     let mut identity_formats = None;
     let mut verified_formats = None;
     let mut kubernetes_findings = None;
@@ -320,10 +321,12 @@ pub fn run() -> Option<()> {
         Input::Identity => {
             let bytes = guard.read_snapshot(identity_snapshot::MAX_BYTES)?;
             let page = IdentitySnapshot::decode_page(&bytes)?;
+            identity_local = page.graph.mode() == ValidationMode::Catalog;
             identity_context = Some(page.context);
             identity_formats = page.formats;
             verified_formats = page.verified_formats;
-            (page.graph, ValidationMode::Synthetic)
+            let mode = page.graph.mode();
+            (page.graph, mode)
         }
         Input::IdentityComparison => {
             let bytes = guard.read_snapshot(comparison::MAX_BYTES)?;
@@ -1249,7 +1252,12 @@ pub fn run() -> Option<()> {
             )
         }
     };
-    let mut view = ds_sdk::Session::bind_desktop(&guard, &graph, DOMAIN, mode)?
+    let domain = if identity_local {
+        identity_snapshot::LOCAL_DOMAIN
+    } else {
+        DOMAIN
+    };
+    let mut view = ds_sdk::Session::bind_desktop(&guard, &graph, domain, mode)?
         .with_ssh_comparison(ssh_comparison);
     if let Some(snapshot) = format_snapshot.as_ref() {
         view = view.with_format_snapshot(snapshot);
